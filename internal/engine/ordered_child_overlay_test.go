@@ -136,10 +136,10 @@ func TestOrderedChildOverlayReadsAcceptedIndexedWritesInOrder(t *testing.T) {
 	if result, err = parent.Query(`MATCH (n:Item) WHERE n.key = "rejected" RETURN n`, nil); err != nil || len(result.Rows) != 0 {
 		t.Fatalf("rejected rows = %#v, err=%v", result.Rows, err)
 	}
-	if len(parent.orderedChildStages) != 3 {
-		t.Fatalf("accepted child stages = %d, want 3", len(parent.orderedChildStages))
+	if len(parent.changes.orderedChildStages) != 3 {
+		t.Fatalf("accepted child stages = %d, want 3", len(parent.changes.orderedChildStages))
 	}
-	first, second := parent.orderedChildStages[0], parent.orderedChildStages[1]
+	first, second := parent.changes.orderedChildStages[0], parent.changes.orderedChildStages[1]
 	if first.base == first.graph || second.base != first.graph || second.graph == first.graph {
 		t.Fatal("child stages did not retain ordered base/result identities")
 	}
@@ -278,10 +278,10 @@ func TestOrderedChildOverlayKeepsIndividualMetadataIndexAndStreamDeltas(t *testi
 		t.Fatal(err)
 	}
 
-	if len(parent.orderedChildStages) != 2 {
-		t.Fatalf("child stage count = %d, want 2", len(parent.orderedChildStages))
+	if len(parent.changes.orderedChildStages) != 2 {
+		t.Fatalf("child stage count = %d, want 2", len(parent.changes.orderedChildStages))
 	}
-	first, second := parent.orderedChildStages[0], parent.orderedChildStages[1]
+	first, second := parent.changes.orderedChildStages[0], parent.changes.orderedChildStages[1]
 	if first.base == first.graph || second.base != first.graph || second.graph == first.graph {
 		t.Fatal("metadata stages did not retain ordered base/result identities")
 	}
@@ -308,9 +308,10 @@ func TestOrderedChildOverlayKeepsIndividualMetadataIndexAndStreamDeltas(t *testi
 
 func TestOrderedChildOverlayIndexOverlayAvoidsPointerSliceAllocation(t *testing.T) {
 	changes := newTxChanges(0)
-	tx := &Tx{changes: changes, queryIndexOverlays: make([]*txChanges, 128)}
-	for index := range tx.queryIndexOverlays {
-		tx.queryIndexOverlays[index] = newTxChanges(0)
+	tx := &Tx{changes: changes}
+	tx.changes.orderedChildStages = make([]*orderedChildStage, 128)
+	for index := range tx.changes.orderedChildStages {
+		tx.changes.orderedChildStages[index] = &orderedChildStage{changes: newTxChanges(0)}
 	}
 	if allocations := testing.AllocsPerRun(100, func() {
 		upserts, bytes, err := tx.queryIndexUpserts(true, nil)

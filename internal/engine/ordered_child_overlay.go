@@ -51,9 +51,8 @@ func (tx *Tx) beginOrderedChildOverlay() (*orderedChildOverlay, error) {
 	child.graph = store.CloneGraphStateShallow(tx.graph)
 	child.graph.AppMetadata = tx.graph.AppMetadata.Fork()
 	child.changes = newTxChanges(tx.changes.baseCommitID)
-	child.queryIndexOverlay = tx.changes
-	child.queryIndexOverlays = tx.queryIndexOverlays
-	child.orderedChildStages = nil
+	child.changes.queryIndexOverlay = tx.changes
+	child.changes.orderedChildStages = tx.changes.orderedChildStages
 	return &orderedChildOverlay{parent: tx, tx: &child}, nil
 }
 
@@ -78,8 +77,7 @@ func (child *orderedChildOverlay) accept(ctx context.Context) error {
 	}
 	child.parent.constraintsChanged = child.parent.constraintsChanged || stage.constraintsChanged
 	child.parent.graph = child.tx.graph
-	child.parent.orderedChildStages = append(child.parent.orderedChildStages, stage)
-	child.parent.queryIndexOverlays = append(child.parent.queryIndexOverlays, stage.changes)
+	child.parent.changes.orderedChildStages = append(child.parent.changes.orderedChildStages, stage)
 	child.discard()
 	return nil
 }

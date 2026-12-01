@@ -3050,10 +3050,10 @@ func (tx *Tx) queryIndexUpserts(nodes bool, budget *queryBudget) (map[uint64]str
 		sources++
 		count = saturatingAdd(count, uint64(len(upserts)))
 	}
-	for _, change := range tx.queryIndexOverlays {
-		add(change)
+	for _, stage := range tx.changes.orderedChildStages {
+		add(stage.changes)
 	}
-	add(tx.queryIndexOverlay)
+	add(tx.changes.queryIndexOverlay)
 	add(tx.changes)
 	if only == nil {
 		return nil, 0, nil
@@ -3078,10 +3078,10 @@ func (tx *Tx) queryIndexUpserts(nodes bool, budget *queryBudget) (map[uint64]str
 		}
 		maps.Copy(upserts, values)
 	}
-	for _, change := range tx.queryIndexOverlays {
-		copyUpserts(change)
+	for _, stage := range tx.changes.orderedChildStages {
+		copyUpserts(stage.changes)
 	}
-	copyUpserts(tx.queryIndexOverlay)
+	copyUpserts(tx.changes.queryIndexOverlay)
 	copyUpserts(tx.changes)
 	return upserts, bytes, nil
 }

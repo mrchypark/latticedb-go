@@ -48,7 +48,7 @@ func (tx *Tx) commitOrderedPages(ctx context.Context, callbacks []func(*Tx) erro
 		return results, errors.New("ordered page commits require the writer lock")
 	}
 	c := tx.changes
-	if len(tx.orderedChildStages) != 0 || tx.changefeedApplied || tx.constraintsChanged ||
+	if len(c.orderedChildStages) != 0 || tx.changefeedApplied || tx.constraintsChanged ||
 		len(c.upsertNodes)+len(c.deleteNodes)+len(c.upsertEdges)+len(c.deleteEdges)+len(c.upsertFTS)+len(c.deleteFTS)+len(c.appMetadata)+len(c.createNodeIndexes)+len(c.dropNodeIndexes)+len(c.createEdgeIndexes)+len(c.dropEdgeIndexes)+len(c.streamOperations) != 0 || c.streamsChanged {
 		return results, errors.New("ordered page commits require a fresh parent transaction")
 	}

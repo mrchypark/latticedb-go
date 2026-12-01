@@ -128,7 +128,7 @@ func TestQueryPropertyIndexOverlayAdmitsMergedWriteSet(t *testing.T) {
 	fork.graph = store.CloneGraphStateShallow(tx.graph)
 	fork.base = tx.graph
 	fork.changes = newTxChanges(tx.changes.baseCommitID)
-	fork.queryIndexOverlay = tx.changes
+	fork.changes.queryIndexOverlay = tx.changes
 	if _, err := fork.CreateNode(CreateNodeOptions{Labels: []string{"Item"}, Properties: map[string]any{"key": "new"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +169,7 @@ func TestQueryPropertyIndexOverlaySkipsAllocationWithoutIndex(t *testing.T) {
 	fork.graph = store.CloneGraphStateShallow(tx.graph)
 	fork.base = tx.graph
 	fork.changes = newTxChanges(tx.changes.baseCommitID)
-	fork.queryIndexOverlay = tx.changes
+	fork.changes.queryIndexOverlay = tx.changes
 	if _, err := fork.CreateNode(CreateNodeOptions{Labels: []string{"Item"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -293,7 +293,7 @@ func TestQueryPropertyIndexOverlayAdmitsMergedEdgeWriteSet(t *testing.T) {
 	fork.graph = store.CloneGraphStateShallow(tx.graph)
 	fork.base = tx.graph
 	fork.changes = newTxChanges(tx.changes.baseCommitID)
-	fork.queryIndexOverlay = tx.changes
+	fork.changes.queryIndexOverlay = tx.changes
 	if _, err := fork.CreateEdge(left.ID, right.ID, "LINK", CreateEdgeOptions{Properties: map[string]any{"key": "new"}}); err != nil {
 		t.Fatal(err)
 	}

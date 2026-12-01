@@ -401,11 +401,11 @@ func querySearchSnapshotClean(tx *Tx) bool {
 	// The current child can still change any query-visible state. Keep its
 	// established conservative gate; only retained prior child layers narrow
 	// this test to page search-index invalidators.
-	if !querySearchChangesClean(tx.changes) || !querySearchChangesClean(tx.queryIndexOverlay) {
+	if !querySearchChangesClean(tx.changes) || !querySearchChangesClean(tx.changes.queryIndexOverlay) {
 		return false
 	}
-	for _, changes := range tx.queryIndexOverlays {
-		if querySearchIndexDirty(changes) {
+	for _, stage := range tx.changes.orderedChildStages {
+		if querySearchIndexDirty(stage.changes) {
 			return false
 		}
 	}

@@ -418,9 +418,6 @@ type Tx struct {
 	propertyIndexesApplied bool
 	changefeedApplied      bool
 	queryIndexesDisabled   bool
-	queryIndexOverlay      *txChanges
-	queryIndexOverlays     []*txChanges
-	orderedChildStages     []*orderedChildStage
 	generationLease        *GenerationLease
 }
 
@@ -445,7 +442,11 @@ type txChanges struct {
 	dropEdgeIndexes   map[store.PropertyIndexDefinition]struct{}
 	streamsChanged    bool
 	streamOperations  []store.StreamOperation
-	baseCommitID      uint64
+	// queryIndexOverlay is the parent statement delta. It belongs to changes
+	// rather than Tx so read-only transactions do not grow to carry it.
+	queryIndexOverlay  *txChanges
+	orderedChildStages []*orderedChildStage
+	baseCommitID       uint64
 }
 
 func newTxChanges(baseCommitID uint64) *txChanges {
@@ -3806,7 +3807,6 @@ func (tx *Tx) finish() *DB {
 		tx.generationLease = nil
 	}
 	tx.graph, tx.base, tx.changes = nil, nil, nil
-	tx.queryIndexOverlays, tx.orderedChildStages = nil, nil
 	db.activeTx.Add(-1)
 	requestCheckpoint := tx.writeLocked && (db.checkpointNeeded.Load() || db.adjacencyMaintenanceNeeded.Load())
 	if tx.writeLocked {
