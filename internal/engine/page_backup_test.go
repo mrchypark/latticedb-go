@@ -33,7 +33,11 @@ func newPageBackupFixture(t *testing.T) pageBackupFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = db.Close() })
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	graph := store.NewGraphState()
 	if err := store.EnsureDatabaseID(graph); err != nil {
 		t.Fatal(err)
@@ -703,6 +707,9 @@ func TestPageBackupPublishesOrderedOutboxFramesFromOnePhysicalCommit(t *testing.
 	metadata, err := archive.capturePage(ctx, time.Unix(101, 0), graph, 3, 1, 2)
 	if err != nil || metadata.CommitID != 2 || archive.head.CommitID != 2 {
 		t.Fatalf("ordered outbox capture = %+v, head=%+v, %v", metadata, archive.head, err)
+	}
+	if err := read.Rollback(); err != nil {
+		t.Fatal(err)
 	}
 	entries, err := readArchiveEntries(ctx, fixture.archivePath, fixture.databaseID, true)
 	if err != nil {
