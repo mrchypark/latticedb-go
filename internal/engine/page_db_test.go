@@ -272,6 +272,122 @@ func TestPageVectorDimensionsEnablePersistAndBackupRestore(t *testing.T) {
 	_ = defaultDB.Close()
 }
 
+func TestPageOpenVectorConfigurationDrainsInterruptedGroupedArchive(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "page-db")
+	archive := filepath.Join(root, "archive")
+	db, err := Open(path, OpenOptions{Create: true, PageStorage: true, BackupDirectory: archive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	files := store.DirectoryDatabaseFiles(path)
+	pages, err := pagestore.Open(files.State, pagestore.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, err := pages.Begin(false)
+	if err != nil {
+		_ = pages.Close()
+		t.Fatal(err)
+	}
+	_, catalog, err := (&store.PageGraph{Tx: read}).LoadGraph(context.Background())
+	if err != nil {
+		_ = read.Rollback()
+		_ = pages.Close()
+		t.Fatal(err)
+	}
+	if err := read.Rollback(); err != nil {
+		_ = pages.Close()
+		t.Fatal(err)
+	}
+	write, err := pages.Begin(true)
+	if err != nil {
+		_ = pages.Close()
+		t.Fatal(err)
+	}
+	page := &store.PageGraph{Tx: write}
+	for _, id := range []uint64{1, 2} {
+		graph := store.NewGraphState()
+		graph.DatabaseID = catalog.DatabaseID
+		graph.Nodes.Set(id, &store.NodeRecord{ID: id, Labels: []string{"Item"}})
+		if _, _, err = page.PageCommit(context.Background(), graph, id+1, 1, id, store.GraphDelta{UpsertNodes: []uint64{id}}, true); err != nil {
+			_ = write.Rollback()
+			_ = pages.Close()
+			t.Fatal(err)
+		}
+	}
+	if err = page.MarkArchiveOutboxGroup(1, 2); err == nil {
+		err = write.Commit()
+	}
+	if err != nil {
+		_ = write.Rollback()
+		_ = pages.Close()
+		t.Fatal(err)
+	}
+	if err := pages.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	db, err = Open(path, OpenOptions{PageStorage: true, EnableVector: true, VectorDimensions: 2, BackupDirectory: archive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		commitID uint64
+		nodes    []uint64
+		dim      uint16
+	}{
+		{commitID: 1, nodes: []uint64{1}, dim: 0},
+		{commitID: 2, nodes: []uint64{1, 2}, dim: 0},
+		{commitID: 3, nodes: []uint64{1, 2}, dim: 2},
+	} {
+		destination := filepath.Join(t.TempDir(), "restored")
+		commitID := tc.commitID
+		if restored, err := RestoreBackup(context.Background(), archive, destination, BackupRestoreOptions{CommitID: &commitID}); err != nil || restored.CommitID != commitID {
+			t.Fatalf("restore commit %d = %+v, %v", commitID, restored, err)
+		}
+		restored, err := pagestore.Open(destination, pagestore.Options{ReadOnly: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		restoredRead, err := restored.Begin(false)
+		if err != nil {
+			_ = restored.Close()
+			t.Fatal(err)
+		}
+		restoredPage := &store.PageGraph{Tx: restoredRead}
+		restoredCatalog, err := restoredPage.Catalog()
+		if err != nil || restoredCatalog.VectorDimensions != tc.dim {
+			t.Fatalf("restored commit %d catalog = %+v, %v", commitID, restoredCatalog, err)
+		}
+		for _, id := range tc.nodes {
+			node, err := restoredPage.GetNode(id)
+			if err != nil || node == nil {
+				t.Fatalf("restored commit %d node %d = %#v, %v", commitID, id, node, err)
+			}
+		}
+		if commitID == 1 {
+			node, err := restoredPage.GetNode(2)
+			if err != nil || node != nil {
+				t.Fatalf("first grouped restore node 2 = %#v, %v", node, err)
+			}
+		}
+		if err := restoredRead.Rollback(); err != nil {
+			t.Fatal(err)
+		}
+		if err := restored.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestPageVectorEnableRejectsExistingWrongLengthBeforePersisting(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "page-db")
 	db, err := Open(path, OpenOptions{Create: true, PageStorage: true})

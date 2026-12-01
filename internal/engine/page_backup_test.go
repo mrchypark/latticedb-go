@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -77,6 +79,43 @@ func (fixture pageBackupFixture) commitNode(t *testing.T, id, commitID uint64) {
 	}
 }
 
+func (fixture pageBackupFixture) commitNodesInOneTransaction(t *testing.T, ids ...uint64) {
+	t.Helper()
+	write, err := fixture.db.Begin(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range ids {
+		graph := store.NewGraphState()
+		graph.DatabaseID = fixture.databaseID
+		graph.Nodes.Set(id, &store.NodeRecord{ID: id, Labels: []string{"Item"}})
+		if _, _, err = (&store.PageGraph{Tx: write}).PageCommit(context.Background(), graph, id+1, 1, id, store.GraphDelta{UpsertNodes: []uint64{id}}, true); err != nil {
+			_ = write.Rollback()
+			t.Fatal(err)
+		}
+	}
+	if err = write.Commit(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (fixture pageBackupFixture) deleteOutboxFrames(t *testing.T, commitIDs ...uint64) {
+	t.Helper()
+	write, err := fixture.db.Begin(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, commitID := range commitIDs {
+		if err = write.Delete("archive-outbox", pageCommitKey(commitID)); err != nil {
+			_ = write.Rollback()
+			t.Fatal(err)
+		}
+	}
+	if err = write.Commit(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (fixture pageBackupFixture) readGraph(t *testing.T) (*pagestore.Tx, *store.GraphState) {
 	t.Helper()
 	read, err := fixture.db.Begin(false)
@@ -114,6 +153,28 @@ func (fixture pageBackupFixture) setPendingDimensions(t *testing.T, dimensions u
 	}
 }
 
+func (fixture pageBackupFixture) commitVectorConfiguration(t *testing.T, commitID uint64, dimensions uint16) {
+	t.Helper()
+	write, err := fixture.db.Begin(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := &store.PageGraph{Tx: write}
+	catalog, err := page.Catalog()
+	if err == nil {
+		graph := store.NewGraphState()
+		graph.DatabaseID = fixture.databaseID
+		_, err = page.PageCommitVectorConfiguration(context.Background(), graph, catalog.NextNodeID, catalog.NextEdgeID, commitID, dimensions)
+	}
+	if err == nil {
+		err = write.Commit()
+	}
+	if err != nil {
+		_ = write.Rollback()
+		t.Fatal(err)
+	}
+}
+
 func snapshotArchiveFiles(t *testing.T, directory string) map[string][]byte {
 	t.Helper()
 	entries, err := os.ReadDir(directory)
@@ -143,6 +204,40 @@ func assertArchiveFilesEqual(t *testing.T, before, after map[string][]byte) {
 	for name, data := range before {
 		if !bytes.Equal(data, after[name]) {
 			t.Fatalf("archive file %q changed", name)
+		}
+	}
+}
+
+func pageOutboxCommitIDs(t *testing.T, db *DB) []uint64 {
+	t.Helper()
+	read, err := db.pages.Begin(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer read.Rollback()
+	var ids []uint64
+	err = read.Scan(context.Background(), "archive-outbox", nil, nil, func(key, _ []byte) error {
+		if len(key) != 8 {
+			t.Fatalf("archive outbox key length = %d", len(key))
+		}
+		ids = append(ids, binary.BigEndian.Uint64(key))
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ids
+}
+
+func assertPageOutboxCommitIDs(t *testing.T, db *DB, want ...uint64) {
+	t.Helper()
+	got := pageOutboxCommitIDs(t, db)
+	if len(got) != len(want) {
+		t.Fatalf("outbox commits = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("outbox commits = %v, want %v", got, want)
 		}
 	}
 }
@@ -183,6 +278,69 @@ func TestPageBackupPublicConfigForkPreservesExistingArchive(t *testing.T) {
 	destination := filepath.Join(root, "restored")
 	if _, err := RestoreBackup(context.Background(), archivePath, destination, BackupRestoreOptions{}); err != nil {
 		t.Fatalf("rejected configuration fork damaged archived recovery points: %v", err)
+	}
+}
+
+func TestPageBackupPrunesAcknowledgedOutboxOnNextCommitAfterReopen(t *testing.T) {
+	root := t.TempDir()
+	source := filepath.Join(root, "source")
+	archive := filepath.Join(root, "archive")
+	opts := OpenOptions{Create: true, PageStorage: true, BackupDirectory: archive}
+	db, err := Open(source, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commit := func() {
+		t.Helper()
+		if err := db.Update(func(tx *Tx) error {
+			_, err := tx.CreateNode(CreateNodeOptions{Labels: []string{"Item"}})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	commit() // Commit 1 publishes its archive frame after the page write.
+	assertPageOutboxCommitIDs(t, db, 1)
+	commit() // Commit 2 acknowledges and prunes commit 1 before adding its frame.
+	assertPageOutboxCommitIDs(t, db, 2)
+	commit()
+	assertPageOutboxCommitIDs(t, db, 3)
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	opts.Create = false
+	db, err = Open(source, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Opening validates and anchors the archive, but does not need a cleanup-only write.
+	assertPageOutboxCommitIDs(t, db, 3)
+	commit()
+	assertPageOutboxCommitIDs(t, db, 4)
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	restored := filepath.Join(root, "restored.pages")
+	metadata, err := RestoreBackup(context.Background(), archive, restored, BackupRestoreOptions{})
+	if err != nil || metadata.CommitID != 4 {
+		t.Fatalf("restore = %+v, %v", metadata, err)
+	}
+	restoredPages, err := pagestore.Open(restored, pagestore.Options{ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restoredPages.Close()
+	read, err := restoredPages.Begin(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer read.Rollback()
+	catalog, err := (&store.PageGraph{Tx: read}).Catalog()
+	if err != nil || catalog.CommitID != 4 || catalog.Nodes != 4 {
+		t.Fatalf("restored catalog = %+v, %v", catalog, err)
 	}
 }
 
@@ -515,6 +673,535 @@ func TestPageBackupResumesOutboxAndRepairsEntryBeforeHeadCrash(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = read.Rollback()
+}
+
+func TestPageBackupPublishesOrderedOutboxFramesFromOnePhysicalCommit(t *testing.T) {
+	fixture := newPageBackupFixture(t)
+	ctx := context.Background()
+	read, graph := fixture.readGraph(t)
+	archive, err := openBackupArchive(ctx, fixture.archivePath, fixture.sourcePath, fixture.databaseID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = archive.capturePage(ctx, time.Unix(100, 0), graph, 1, 1, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err = archive.close(); err != nil {
+		t.Fatal(err)
+	}
+	if err = read.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+
+	fixture.commitNodesInOneTransaction(t, 1, 2)
+	read, graph = fixture.readGraph(t)
+	archive, err = openBackupArchive(ctx, fixture.archivePath, fixture.sourcePath, fixture.databaseID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer archive.close()
+	metadata, err := archive.capturePage(ctx, time.Unix(101, 0), graph, 3, 1, 2)
+	if err != nil || metadata.CommitID != 2 || archive.head.CommitID != 2 {
+		t.Fatalf("ordered outbox capture = %+v, head=%+v, %v", metadata, archive.head, err)
+	}
+	entries, err := readArchiveEntries(ctx, fixture.archivePath, fixture.databaseID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	segments := map[uint64]bool{}
+	for _, entry := range entries {
+		if entry.segment {
+			segments[entry.metadata.CommitID] = true
+		}
+	}
+	if !segments[1] || !segments[2] {
+		t.Fatalf("archive segments = %#v, want commits 1 and 2", segments)
+	}
+	destination := filepath.Join(t.TempDir(), "restored.pages")
+	if restored, err := RestoreBackup(ctx, fixture.archivePath, destination, BackupRestoreOptions{}); err != nil || restored.CommitID != 2 {
+		t.Fatalf("restore = %+v, %v", restored, err)
+	}
+	restored, err := pagestore.Open(destination, pagestore.Options{ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restored.Close()
+	restoredRead, err := restored.Begin(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restoredRead.Rollback()
+	for _, id := range []uint64{1, 2} {
+		node, getErr := (&store.PageGraph{Tx: restoredRead}).GetNode(id)
+		if getErr != nil || node == nil {
+			t.Fatalf("restored node %d = %#v, %v", id, node, getErr)
+		}
+	}
+}
+
+func TestPageOutboxRangeChecksCancellationPerFrame(t *testing.T) {
+	fixture := newPageBackupFixture(t)
+	fixture.commitNodesInOneTransaction(t, 1, 2)
+	read, graph := fixture.readGraph(t)
+	defer read.Rollback()
+	catalog, err := graph.PageBase.Catalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	initialHistory, err := pageCommitHistory(graph.PageBase, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := &cancelAfterQueryChecks{remaining: 1, done: make(chan struct{})}
+	complete, err := validatePageOutboxRange(ctx, graph.PageBase, 1, 2, initialHistory, catalog.History)
+	if complete || !errors.Is(err, context.Canceled) {
+		t.Fatalf("outbox range = complete:%t err:%v", complete, err)
+	}
+	if ctx.checks != 2 {
+		t.Fatalf("context checks = %d, want 2", ctx.checks)
+	}
+}
+
+func TestPageBackupOutboxGapDoesNotPublishBase(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		missing []uint64
+	}{
+		{name: "missing first", missing: []uint64{1}},
+		{name: "missing middle", missing: []uint64{2}},
+		{name: "missing last", missing: []uint64{3}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture := newPageBackupFixture(t)
+			ctx := context.Background()
+			read, graph := fixture.readGraph(t)
+			archive, err := openBackupArchive(ctx, fixture.archivePath, fixture.sourcePath, fixture.databaseID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = archive.capturePage(ctx, time.Unix(100, 0), graph, 1, 1, 0); err != nil {
+				t.Fatal(err)
+			}
+			if err = archive.close(); err != nil {
+				t.Fatal(err)
+			}
+			if err = read.Rollback(); err != nil {
+				t.Fatal(err)
+			}
+
+			fixture.commitNodesInOneTransaction(t, 1, 2, 3)
+			fixture.deleteOutboxFrames(t, tc.missing...)
+			read, graph = fixture.readGraph(t)
+			defer read.Rollback()
+			archive, err = openBackupArchive(ctx, fixture.archivePath, fixture.sourcePath, fixture.databaseID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer archive.close()
+			before := snapshotArchiveFiles(t, fixture.archivePath)
+			if _, err = archive.capturePage(ctx, time.Unix(101, 0), graph, 4, 1, 3); !errors.Is(err, errPageOutboxGap) {
+				t.Fatalf("capture error = %v, want outbox gap", err)
+			}
+			assertArchiveFilesEqual(t, before, snapshotArchiveFiles(t, fixture.archivePath))
+		})
+	}
+}
+
+func TestPageBackupAllMissingOutboxFramesPublishesLegacyBase(t *testing.T) {
+	fixture := newPageBackupFixture(t)
+	ctx := context.Background()
+	read, graph := fixture.readGraph(t)
+	archive, err := openBackupArchive(ctx, fixture.archivePath, fixture.sourcePath, fixture.databaseID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = archive.capturePage(ctx, time.Unix(100, 0), graph, 1, 1, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err = archive.close(); err != nil {
+		t.Fatal(err)
+	}
+	if err = read.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+
+	fixture.commitNodesInOneTransaction(t, 1, 2, 3)
+	fixture.deleteOutboxFrames(t, 1, 2, 3)
+	read, graph = fixture.readGraph(t)
+	defer read.Rollback()
+	archive, err = openBackupArchive(ctx, fixture.archivePath, fixture.sourcePath, fixture.databaseID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer archive.close()
+	metadata, err := archive.capturePage(ctx, time.Unix(101, 0), graph, 4, 1, 3)
+	if err != nil || metadata.CommitID != 3 || archive.head.CommitID != 3 {
+		t.Fatalf("legacy base = %+v, head=%+v, %v", metadata, archive.head, err)
+	}
+	entries, err := readArchiveEntries(ctx, fixture.archivePath, fixture.databaseID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.segment && entry.metadata.CommitID == 3 {
+			t.Fatal("legacy all-missing fallback published a segment")
+		}
+	}
+}
+
+func TestPageBackupAllMissingGroupedOutboxFramesRejectsFallback(t *testing.T) {
+	fixture := newPageBackupFixture(t)
+	ctx := context.Background()
+	read, graph := fixture.readGraph(t)
+	archive, err := openBackupArchive(ctx, fixture.archivePath, fixture.sourcePath, fixture.databaseID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = archive.capturePage(ctx, time.Unix(100, 0), graph, 1, 1, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err = archive.close(); err != nil {
+		t.Fatal(err)
+	}
+	if err = read.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+
+	fixture.commitNodesInOneTransaction(t, 1, 2)
+	write, err := fixture.db.Begin(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = (&store.PageGraph{Tx: write}).MarkArchiveOutboxGroup(1, 2); err == nil {
+		err = write.Commit()
+	}
+	if err != nil {
+		_ = write.Rollback()
+		t.Fatal(err)
+	}
+	fixture.deleteOutboxFrames(t, 1, 2)
+	read, graph = fixture.readGraph(t)
+	defer read.Rollback()
+	archive, err = openBackupArchive(ctx, fixture.archivePath, fixture.sourcePath, fixture.databaseID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer archive.close()
+	before := snapshotArchiveFiles(t, fixture.archivePath)
+	if _, err = archive.capturePage(ctx, time.Unix(101, 0), graph, 3, 1, 2); !errors.Is(err, errPageOutboxGap) {
+		t.Fatalf("certified all-missing capture error = %v", err)
+	}
+	assertArchiveFilesEqual(t, before, snapshotArchiveFiles(t, fixture.archivePath))
+}
+
+func TestPageOutboxRangeRejectsMalformedAndSpanningCertificates(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		marker  func(*pagestore.Tx) error
+		missing []uint64
+		first   uint64
+		last    uint64
+	}{
+		{
+			name: "malformed",
+			marker: func(tx *pagestore.Tx) error {
+				return tx.Put("archive-outbox-groups", pageCommitKey(1), []byte{0})
+			},
+			missing: []uint64{1, 2},
+			first:   1, last: 2,
+		},
+		{
+			name: "spans archive head beyond last",
+			marker: func(tx *pagestore.Tx) error {
+				return (&store.PageGraph{Tx: tx}).MarkArchiveOutboxGroup(1, 3)
+			},
+			missing: []uint64{2},
+			first:   2, last: 2,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture := newPageBackupFixture(t)
+			fixture.commitNodesInOneTransaction(t, 1, 2)
+			write, err := fixture.db.Begin(true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = tc.marker(write); err == nil {
+				err = write.Commit()
+			}
+			if err != nil {
+				_ = write.Rollback()
+				t.Fatal(err)
+			}
+			fixture.deleteOutboxFrames(t, tc.missing...)
+			read, graph := fixture.readGraph(t)
+			defer read.Rollback()
+			want, err := pageCommitHistory(graph.PageBase, tc.last)
+			if err != nil {
+				t.Fatal(err)
+			}
+			complete, err := validatePageOutboxRange(context.Background(), graph.PageBase, tc.first, tc.last, [sha256.Size]byte{}, want)
+			if complete || err == nil {
+				t.Fatalf("range complete=%t error=%v, want certificate rejection", complete, err)
+			}
+		})
+	}
+}
+
+func TestPageBackupPartialGroupArchiveMissingRemainderRejectsFallback(t *testing.T) {
+	fixture := newPageBackupFixture(t)
+	ctx := context.Background()
+	read, graph := fixture.readGraph(t)
+	archive, err := openBackupArchive(ctx, fixture.archivePath, fixture.sourcePath, fixture.databaseID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = archive.capturePage(ctx, time.Unix(100, 0), graph, 1, 1, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err = read.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	fixture.commitNodesInOneTransaction(t, 1, 2)
+	write, err := fixture.db.Begin(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = (&store.PageGraph{Tx: write}).MarkArchiveOutboxGroup(1, 2); err == nil {
+		err = write.Commit()
+	}
+	if err != nil {
+		_ = write.Rollback()
+		t.Fatal(err)
+	}
+
+	read, graph = fixture.readGraph(t)
+	frame, err := pageOutboxFrame(graph.PageBase, 1)
+	if err != nil || frame == nil {
+		t.Fatalf("first group frame = %x, %v", frame, err)
+	}
+	history, err := pageCommitHistory(graph.PageBase, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := graph.PageBase.Catalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = read.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = archive.publishPageSegment(ctx, time.Unix(101, 0), 1, frame, backupSourceHistory{databaseID: fixture.databaseID, history: history}); err != nil {
+		t.Fatal(err)
+	}
+	write, err = fixture.db.Begin(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = (&store.PageGraph{Tx: write}).AcknowledgeArchiveOutbox(ctx, 1); err == nil {
+		err = write.Commit()
+	}
+	if err != nil {
+		_ = write.Rollback()
+		t.Fatal(err)
+	}
+	fixture.deleteOutboxFrames(t, 2)
+	read, graph = fixture.readGraph(t)
+	defer read.Rollback()
+	before := snapshotArchiveFiles(t, fixture.archivePath)
+	if _, err = archive.capturePage(ctx, time.Unix(102, 0), graph, 3, 1, catalog.CommitID); !errors.Is(err, errPageOutboxGap) {
+		t.Fatalf("partial archive missing remainder error = %v", err)
+	}
+	assertArchiveFilesEqual(t, before, snapshotArchiveFiles(t, fixture.archivePath))
+	if err = archive.close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPageBackupPendingVectorBaseDrainsGroupedIntermediates(t *testing.T) {
+	fixture := newPageBackupFixture(t)
+	ctx := context.Background()
+	read, graph := fixture.readGraph(t)
+	archive, err := openBackupArchive(ctx, fixture.archivePath, fixture.sourcePath, fixture.databaseID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = archive.capturePage(ctx, time.Unix(100, 0), graph, 1, 1, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err = archive.close(); err != nil {
+		t.Fatal(err)
+	}
+	if err = read.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+
+	fixture.commitNodesInOneTransaction(t, 1, 2)
+	write, err := fixture.db.Begin(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = (&store.PageGraph{Tx: write}).MarkArchiveOutboxGroup(1, 2); err == nil {
+		err = write.Commit()
+	}
+	if err != nil {
+		_ = write.Rollback()
+		t.Fatal(err)
+	}
+	fixture.commitVectorConfiguration(t, 3, 2)
+
+	read, graph = fixture.readGraph(t)
+	defer read.Rollback()
+	archive, err = openBackupArchive(ctx, fixture.archivePath, fixture.sourcePath, fixture.databaseID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer archive.close()
+	metadata, err := archive.capturePage(ctx, time.Unix(101, 0), graph, 3, 1, 3)
+	if err != nil || metadata.CommitID != 3 || archive.head.CommitID != 3 {
+		t.Fatalf("pending vector capture = %+v, head=%+v, %v", metadata, archive.head, err)
+	}
+
+	for _, tc := range []struct {
+		commitID uint64
+		nodes    []uint64
+		dim      uint16
+	}{
+		{commitID: 1, nodes: []uint64{1}, dim: 0},
+		{commitID: 2, nodes: []uint64{1, 2}, dim: 0},
+		{commitID: 3, nodes: []uint64{1, 2}, dim: 2},
+	} {
+		destination := filepath.Join(t.TempDir(), "restored")
+		commitID := tc.commitID
+		if restored, err := RestoreBackup(ctx, fixture.archivePath, destination, BackupRestoreOptions{CommitID: &commitID}); err != nil || restored.CommitID != commitID {
+			t.Fatalf("restore commit %d = %+v, %v", commitID, restored, err)
+		}
+		restored, err := pagestore.Open(destination, pagestore.Options{ReadOnly: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		restoredRead, err := restored.Begin(false)
+		if err != nil {
+			_ = restored.Close()
+			t.Fatal(err)
+		}
+		page := &store.PageGraph{Tx: restoredRead}
+		catalog, err := page.Catalog()
+		if err != nil || catalog.VectorDimensions != tc.dim {
+			t.Fatalf("restored commit %d catalog = %+v, %v", commitID, catalog, err)
+		}
+		for _, id := range tc.nodes {
+			node, err := page.GetNode(id)
+			if err != nil || node == nil {
+				t.Fatalf("restored commit %d node %d = %#v, %v", commitID, id, node, err)
+			}
+		}
+		if commitID == 1 {
+			node, err := page.GetNode(2)
+			if err != nil || node != nil {
+				t.Fatalf("first grouped restore node 2 = %#v, %v", node, err)
+			}
+		}
+		if err := restoredRead.Rollback(); err != nil {
+			t.Fatal(err)
+		}
+		if err := restored.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestPageBackupPendingVectorBaseRejectsMissingGroupedFramesThenRecovers(t *testing.T) {
+	fixture := newPageBackupFixture(t)
+	ctx := context.Background()
+	read, graph := fixture.readGraph(t)
+	archive, err := openBackupArchive(ctx, fixture.archivePath, fixture.sourcePath, fixture.databaseID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = archive.capturePage(ctx, time.Unix(100, 0), graph, 1, 1, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err = archive.close(); err != nil {
+		t.Fatal(err)
+	}
+	if err = read.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	fixture.commitNodesInOneTransaction(t, 1, 2)
+	write, err := fixture.db.Begin(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = (&store.PageGraph{Tx: write}).MarkArchiveOutboxGroup(1, 2); err == nil {
+		err = write.Commit()
+	}
+	if err != nil {
+		_ = write.Rollback()
+		t.Fatal(err)
+	}
+	fixture.commitVectorConfiguration(t, 3, 2)
+
+	read, graph = fixture.readGraph(t)
+	frames := make(map[uint64][]byte, 2)
+	for _, commitID := range []uint64{1, 2} {
+		frame, err := pageOutboxFrame(graph.PageBase, commitID)
+		if err != nil || frame == nil {
+			t.Fatalf("group frame %d = %x, %v", commitID, frame, err)
+		}
+		frames[commitID] = frame
+	}
+	if err = read.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	fixture.deleteOutboxFrames(t, 1, 2)
+
+	read, graph = fixture.readGraph(t)
+	archive, err = openBackupArchive(ctx, fixture.archivePath, fixture.sourcePath, fixture.databaseID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer archive.close()
+	before := snapshotArchiveFiles(t, fixture.archivePath)
+	if _, err = archive.capturePage(ctx, time.Unix(101, 0), graph, 3, 1, 3); !errors.Is(err, errPageOutboxGap) {
+		t.Fatalf("missing grouped frames capture error = %v", err)
+	}
+	if archive.head.CommitID != 0 {
+		t.Fatalf("missing grouped frames advanced archive to %d", archive.head.CommitID)
+	}
+	assertArchiveFilesEqual(t, before, snapshotArchiveFiles(t, fixture.archivePath))
+	catalog, err := graph.PageBase.Catalog()
+	if err != nil || !catalog.ArchiveBasePending {
+		t.Fatalf("missing grouped frames catalog = %+v, %v", catalog, err)
+	}
+	if err = read.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+
+	write, err = fixture.db.Begin(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for commitID, frame := range frames {
+		if err = write.Put("archive-outbox", pageCommitKey(commitID), frame); err != nil {
+			break
+		}
+	}
+	if err == nil {
+		err = write.Commit()
+	}
+	if err != nil {
+		_ = write.Rollback()
+		t.Fatal(err)
+	}
+	read, graph = fixture.readGraph(t)
+	defer read.Rollback()
+	if _, err = archive.capturePage(ctx, time.Unix(102, 0), graph, 3, 1, 3); err != nil {
+		t.Fatalf("recovered grouped frames capture = %v", err)
+	}
+	if archive.head.CommitID != 3 {
+		t.Fatalf("recovered grouped frames head = %d, want 3", archive.head.CommitID)
+	}
 }
 
 func TestPageBackupRestoreRejectsMismatchedSourceHistoryBeforePublish(t *testing.T) {

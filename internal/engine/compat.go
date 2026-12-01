@@ -84,7 +84,9 @@ func (tx *Tx) QueryContext(ctx context.Context, query string, params map[string]
 		fork := *tx
 		fork.graph = store.CloneGraphStateShallow(tx.graph)
 		fork.base = tx.graph
-		fork.changes = &txChanges{baseCommitID: tx.changes.baseCommitID}
+		fork.changes = newTxChanges(tx.changes.baseCommitID)
+		fork.queryIndexOverlay = tx.changes
+		fork.queryIndexOverlays = tx.queryIndexOverlays
 		fork.queryIndexesDisabled = tx.queryIndexesDisabled
 		executionTx = &fork
 	}

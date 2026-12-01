@@ -6,6 +6,7 @@ import "context"
 
 type DB struct{}
 type Tx struct{}
+type Savepoint struct{}
 
 func Open(string, Options) (*DB, error)                       { return nil, ErrUnsupportedPlatform }
 func (*DB) Begin(bool) (*Tx, error)                           { return nil, ErrUnsupportedPlatform }
@@ -29,9 +30,13 @@ func (*Tx) Scan(context.Context, string, []byte, []byte, func([]byte, []byte) er
 func (*Tx) ScanKeys(context.Context, string, []byte, []byte, func([]byte) error) error {
 	return ErrUnsupportedPlatform
 }
-func (*Tx) Commit() error                  { return ErrUnsupportedPlatform }
-func (*Tx) Rollback() error                { return ErrUnsupportedPlatform }
-func (*Tx) BufferedBytes() (uint64, error) { return 0, ErrUnsupportedPlatform }
+func (*Tx) Commit() error                             { return ErrUnsupportedPlatform }
+func (*Tx) Rollback() error                           { return ErrUnsupportedPlatform }
+func (*Tx) SetWriteBudget(uint64) error               { return ErrUnsupportedPlatform }
+func (*Tx) BeginSavepoint(uint64) (*Savepoint, error) { return nil, ErrUnsupportedPlatform }
+func (*Savepoint) Commit() error                      { return ErrUnsupportedPlatform }
+func (*Savepoint) Rollback() error                    { return ErrUnsupportedPlatform }
+func (*Tx) BufferedBytes() (uint64, error)            { return 0, ErrUnsupportedPlatform }
 
 func (*DB) Compact(context.Context) error { return ErrUnsupportedPlatform }
 

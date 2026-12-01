@@ -398,7 +398,24 @@ func querySearchSnapshotClean(tx *Tx) bool {
 	if tx.changes == nil || tx.queryIndexesDisabled {
 		return false
 	}
-	changes := tx.changes
+	// The current child can still change any query-visible state. Keep its
+	// established conservative gate; only retained prior child layers narrow
+	// this test to page search-index invalidators.
+	if !querySearchChangesClean(tx.changes) || !querySearchChangesClean(tx.queryIndexOverlay) {
+		return false
+	}
+	for _, changes := range tx.queryIndexOverlays {
+		if querySearchIndexDirty(changes) {
+			return false
+		}
+	}
+	return true
+}
+
+func querySearchChangesClean(changes *txChanges) bool {
+	if changes == nil {
+		return true
+	}
 	return len(changes.upsertNodes) == 0 && len(changes.deleteNodes) == 0 &&
 		len(changes.upsertEdges) == 0 && len(changes.deleteEdges) == 0 &&
 		len(changes.upsertFTS) == 0 && len(changes.deleteFTS) == 0 &&
@@ -407,4 +424,20 @@ func querySearchSnapshotClean(tx *Tx) bool {
 		len(changes.dropNodeIndexes) == 0 && len(changes.createEdgeIndexes) == 0 &&
 		len(changes.dropEdgeIndexes) == 0 && !changes.streamsChanged &&
 		len(changes.streamOperations) == 0
+}
+
+func querySearchIndexDirty(changes *txChanges) bool {
+	if changes == nil {
+		return false
+	}
+	if len(changes.upsertNodes) != 0 || len(changes.deleteNodes) != 0 ||
+		len(changes.upsertFTS) != 0 || len(changes.deleteFTS) != 0 {
+		return true
+	}
+	for key := range changes.appMetadata {
+		if len(key) >= len(ftsDefinitionPrefix) && key[:len(ftsDefinitionPrefix)] == ftsDefinitionPrefix {
+			return true
+		}
+	}
+	return false
 }

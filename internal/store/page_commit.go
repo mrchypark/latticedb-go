@@ -4,7 +4,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"errors"
 	"fmt"
+)
+
+const (
+	archiveOutboxBucket       = "archive-outbox"
+	archiveOutboxGroupsBucket = "archive-outbox-groups"
+	archiveOutboxGroupVersion = byte(1)
 )
 
 // PageCommit applies one logical transaction inside the caller's single page
@@ -151,19 +158,98 @@ func (page *PageGraph) pageCommit(ctx context.Context, graph *GraphState, nextNo
 	if err := page.PutCatalog(catalog); err != nil {
 		return catalog, nil, err
 	}
-	// Keep the latest durable frame until its archive publication has been acknowledged.
-	if err := page.Tx.Delete("archive-outbox", pageID(commitID-1)); err != nil {
-		return catalog, nil, err
-	}
 	if err := page.Tx.Put("commit-history", pageID(commitID), catalog.History[:]); err != nil {
 		return catalog, nil, err
 	}
 	if archive {
-		if err := page.Tx.Put("archive-outbox", pageID(commitID), frame); err != nil {
+		if err := page.Tx.Put(archiveOutboxBucket, pageID(commitID), frame); err != nil {
 			return catalog, nil, err
 		}
 	}
 	return catalog, frame, ctx.Err()
+}
+
+// MarkArchiveOutboxGroup records that every frame in [firstCommitID,
+// lastCommitID] was produced by one physical transaction. It is written with
+// those frames, so a committed marker means a later all-missing range is not a
+// legacy no-backup gap.
+func (page *PageGraph) MarkArchiveOutboxGroup(firstCommitID, lastCommitID uint64) error {
+	if page == nil || page.Tx == nil {
+		return errors.New("page graph is closed")
+	}
+	if firstCommitID == 0 || lastCommitID < firstCommitID {
+		return errors.New("invalid archive outbox group range")
+	}
+	var value [9]byte
+	value[0] = archiveOutboxGroupVersion
+	binary.BigEndian.PutUint64(value[1:], lastCommitID)
+	return page.Tx.Put(archiveOutboxGroupsBucket, pageID(firstCommitID), value[:])
+}
+
+// ArchiveOutboxGroupOverlaps reports whether a valid grouped-outbox
+// certificate overlaps [firstCommitID,lastCommitID]. Scanning certificates
+// whose starts precede lastCommitID also detects a group spanning an archive
+// head or a corrupt catalog boundary.
+func (page *PageGraph) ArchiveOutboxGroupOverlaps(ctx context.Context, firstCommitID, lastCommitID uint64) (bool, error) {
+	if page == nil || page.Tx == nil {
+		return false, errors.New("page graph is closed")
+	}
+	if firstCommitID == 0 || lastCommitID < firstCommitID {
+		return false, errors.New("invalid archive outbox range")
+	}
+	var end []byte
+	if lastCommitID != ^uint64(0) {
+		end = pageID(lastCommitID + 1)
+	}
+	var overlaps bool
+	err := page.Tx.Scan(ctx, archiveOutboxGroupsBucket, nil, end, func(key, value []byte) error {
+		if len(key) != 8 || len(value) != 9 || value[0] != archiveOutboxGroupVersion {
+			return errors.New("invalid archive outbox group certificate")
+		}
+		first := binary.BigEndian.Uint64(key)
+		last := binary.BigEndian.Uint64(value[1:])
+		if first == 0 || last < first {
+			return errors.New("invalid archive outbox group range")
+		}
+		if last >= firstCommitID {
+			overlaps = true
+		}
+		return nil
+	})
+	return overlaps, err
+}
+
+// AcknowledgeArchiveOutbox removes frames through commitID after an archive has
+// durably published and anchored them. The caller must use a writable page
+// transaction. Keeping acknowledgement separate from PageCommit preserves each
+// frame when several logical commits share one physical transaction.
+func (page *PageGraph) AcknowledgeArchiveOutbox(ctx context.Context, commitID uint64) error {
+	if page == nil || page.Tx == nil {
+		return errors.New("page graph is closed")
+	}
+	var end []byte
+	if commitID != ^uint64(0) {
+		end = pageID(commitID + 1)
+	}
+	if err := page.Tx.Scan(ctx, archiveOutboxBucket, nil, end, func(key, _ []byte) error {
+		return page.Tx.Delete("archive-outbox", key)
+	}); err != nil {
+		return err
+	}
+	return page.Tx.Scan(ctx, archiveOutboxGroupsBucket, nil, end, func(key, value []byte) error {
+		if len(key) != 8 || len(value) != 9 || value[0] != archiveOutboxGroupVersion {
+			return errors.New("invalid archive outbox group certificate")
+		}
+		first := binary.BigEndian.Uint64(key)
+		last := binary.BigEndian.Uint64(value[1:])
+		if first == 0 || last < first {
+			return errors.New("invalid archive outbox group range")
+		}
+		if last <= commitID {
+			return page.Tx.Delete(archiveOutboxGroupsBucket, key)
+		}
+		return nil
+	})
 }
 
 func pageVectorConfigurationHistory(previous [sha256.Size]byte, commitID uint64, oldDimensions, newDimensions uint16, frame []byte) [sha256.Size]byte {

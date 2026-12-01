@@ -404,7 +404,7 @@ func (p *pageImporter) clear() error {
 	if err := p.closeBatch(); err != nil {
 		return err
 	}
-	buckets := []string{"nodes", "edges", "outgoing", "incoming", "edge-types", "edge-order", "labels", "counts", "fts", "metadata", pageNodePropertyIndexes, pageEdgePropertyIndexes, pageNodePropertyPostings, pageEdgePropertyPostings, pageStreamCatalog, pageStreamRecords, pageStreamOffsets, "archive-outbox", "commit-history", pageCatalogBucket, pageVectorBucket, pageFTSPostings, pageFTSDocuments, pageFTSStats, pageFTSReady, pageFTSTerms, "search-generation"}
+	buckets := []string{"nodes", "edges", "outgoing", "incoming", "edge-types", "edge-order", "labels", "counts", "fts", "metadata", pageNodePropertyIndexes, pageEdgePropertyIndexes, pageNodePropertyPostings, pageEdgePropertyPostings, pageStreamCatalog, pageStreamRecords, pageStreamOffsets, archiveOutboxBucket, archiveOutboxGroupsBucket, "commit-history", pageCatalogBucket, pageVectorBucket, pageFTSPostings, pageFTSDocuments, pageFTSStats, pageFTSReady, pageFTSTerms, "search-generation"}
 	for _, bucket := range buckets {
 		for {
 			rtx, err := p.db.Begin(false)

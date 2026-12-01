@@ -225,6 +225,7 @@ type DB struct {
 	memory                            bool
 	pageCleanupErr                    error
 	pages                             *pagestore.DB
+	pageCommit                        func(*pagestore.Tx) error
 	pageTemporary                     string
 	batchMu                           sync.Mutex
 	batchPending                      []*batchRequest
@@ -417,6 +418,9 @@ type Tx struct {
 	propertyIndexesApplied bool
 	changefeedApplied      bool
 	queryIndexesDisabled   bool
+	queryIndexOverlay      *txChanges
+	queryIndexOverlays     []*txChanges
+	orderedChildStages     []*orderedChildStage
 	generationLease        *GenerationLease
 }
 
@@ -3802,6 +3806,7 @@ func (tx *Tx) finish() *DB {
 		tx.generationLease = nil
 	}
 	tx.graph, tx.base, tx.changes = nil, nil, nil
+	tx.queryIndexOverlays, tx.orderedChildStages = nil, nil
 	db.activeTx.Add(-1)
 	requestCheckpoint := tx.writeLocked && (db.checkpointNeeded.Load() || db.adjacencyMaintenanceNeeded.Load())
 	if tx.writeLocked {
@@ -4038,8 +4043,12 @@ func (tx *Tx) FindNodesByLabelProperty(label, property string, value any, limit 
 	if !exists {
 		return nil, fmt.Errorf("%w: node property index does not exist", ErrUnsupportedOption)
 	}
-	if tx.changes != nil {
-		for id := range tx.changes.upsertNodes {
+	upserts, _, err := tx.queryIndexUpserts(true, nil)
+	if err != nil {
+		return nil, err
+	}
+	if upserts != nil {
+		for id := range upserts {
 			node, err := tx.graph.ReadNode(id)
 			if err != nil {
 				return nil, err
@@ -4315,8 +4324,12 @@ func (tx *Tx) FindEdgesByTypeProperty(edgeType, property string, value any, limi
 	if !exists {
 		return nil, fmt.Errorf("%w: edge property index does not exist", ErrUnsupportedOption)
 	}
-	if tx.changes != nil {
-		for id := range tx.changes.upsertEdges {
+	upserts, _, err := tx.queryIndexUpserts(false, nil)
+	if err != nil {
+		return nil, err
+	}
+	if upserts != nil {
+		for id := range upserts {
 			edge, err := tx.graph.ReadEdge(id)
 			if err != nil {
 				return nil, err
