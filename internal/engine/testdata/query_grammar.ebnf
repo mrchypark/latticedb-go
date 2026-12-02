@@ -23,7 +23,9 @@ merge-pattern  = node-pattern {fixed-merge-relationship node-pattern}
 merge-actions  = [ON CREATE SET assignments] [ON MATCH SET assignments]
                 | [ON MATCH SET assignments] [ON CREATE SET assignments]
 
-patterns       = pattern {"," pattern}
+patterns       = pattern-element {"," pattern-element}
+pattern-element
+               = [binding "="] pattern
 pattern        = node-pattern | node-pattern {relationship node-pattern}
 relationship   = "-[" [binding] [":" type] ["*" hops] [properties] "]->"
                 | "<-[" [binding] [":" type] ["*" hops] [properties] "]-"
@@ -38,14 +40,16 @@ properties     = "{" [property ":" expression {"," property ":" expression}] "}"
 
 predicates     = and-expression {OR and-expression}
 and-expression = not-expression {AND not-expression}
-not-expression = [NOT] ("(" predicates ")" | predicate | exists-predicate)
+not-expression = [NOT] ("(" predicates ")" | predicate | exists-predicate | list-predicate)
 exists-predicate = EXISTS "{" MATCH patterns [WHERE predicates] "}"
+list-predicate = ("any" | "all" | "none" | "single") "(" identifier IN expression WHERE predicates ")"
 predicate      = expression ("=" | "<>" | "<" | "<=" | ">" | ">=") expression
-                | property-access IN expression
-                | property-access (STARTS WITH | ENDS WITH | CONTAINS) expression
+                | expression IN expression
+                | expression (STARTS WITH | ENDS WITH | CONTAINS) expression
+                | expression "=~" expression
                 | id-access "=" expression
-                | property-access IS NULL
-                | property-access IS NOT NULL
+                | expression IS NULL
+                | expression IS NOT NULL
                 | property-access "<=>" expression
                 | property-access "@@" expression
 
@@ -65,7 +69,7 @@ return-tail    = [DISTINCT] (count-return | projection {"," projection})
                  [SKIP pagination] [LIMIT pagination]
 count-return   = "count(" ("*" | binding) ")" [AS alias]
 projection     = (binding | property-access | id-access | expression | aggregate-call) [AS alias]
-order          = (binding | property-access | id-access | alias) [ASC | DESC]
+order          = (binding | property-access | id-access | alias | expression) [ASC | DESC]
 pagination     = non-negative-integer | parameter
 
 value          = null | true | false | integer | float | string | parameter | map | list
@@ -80,7 +84,17 @@ unary-expression
 power-expression
                = primary-expression ["^" unary-expression]
 primary-expression
-               = value | binding | property-access | function-call | "(" expression ")"
+               = value | binding | property-access | function-call | subscript-expression | case-expression | list-comprehension | list-predicate | map-projection | "(" expression ")"
+list-comprehension
+               = "[" identifier IN expression [WHERE predicates] ["|" expression] "]"
+map-projection = binding "{" [map-projection-item {"," map-projection-item}] "}"
+map-projection-item
+               = "." property | property ":" expression | ".*"
+subscript-expression
+               = primary-expression "[" (expression | [expression] ".." [expression]) "]"
+case-expression
+               = CASE {WHEN predicates THEN expression} [ELSE expression] END
+                | CASE expression {WHEN expression THEN expression} [ELSE expression] END
 function-call  = identifier "(" [expression {"," expression}] ")"
 aggregate-call = "count(" ("*" | [DISTINCT] expression) ")"
                 | aggregate-name "(" [DISTINCT] expression ")"

@@ -160,7 +160,15 @@ func sortedOrderMapKeys(values map[string]any, budget *queryBudget) (_ []string,
 
 func (plan *queryPlan) compareOrderedRowsWithBudget(left, right queryRow, budget *queryBudget) (int, error) {
 	for _, clause := range plan.orderClauses {
-		comparison, err := compareOrderValuesWithBudget(clause.value(left), clause.value(right), budget)
+		leftVal, err := clause.eval(left, budget)
+		if err != nil {
+			return 0, err
+		}
+		rightVal, err := clause.eval(right, budget)
+		if err != nil {
+			return 0, err
+		}
+		comparison, err := compareOrderValuesWithBudget(leftVal, rightVal, budget)
 		if err != nil {
 			return 0, err
 		}
