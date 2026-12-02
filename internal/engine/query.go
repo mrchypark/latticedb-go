@@ -3026,6 +3026,66 @@ func normalizeQueryParamsWithBudget(params map[string]any, budget *queryBudget) 
 	return normalized, bytes, nil
 }
 
+func (tx *Tx) queryIndexUpserts(nodes bool, budget *queryBudget) (map[uint64]struct{}, uint64, error) {
+	if tx.changes == nil {
+		return nil, 0, nil
+	}
+	var only map[uint64]struct{}
+	var count uint64
+	sources := 0
+	add := func(change *txChanges) {
+		if change == nil {
+			return
+		}
+		upserts := change.upsertEdges
+		if nodes {
+			upserts = change.upsertNodes
+		}
+		if len(upserts) == 0 {
+			return
+		}
+		if only == nil {
+			only = upserts
+		}
+		sources++
+		count = saturatingAdd(count, uint64(len(upserts)))
+	}
+	for _, stage := range tx.changes.orderedChildStages {
+		add(stage.changes)
+	}
+	add(tx.changes.queryIndexOverlay)
+	add(tx.changes)
+	if only == nil {
+		return nil, 0, nil
+	}
+	if sources == 1 {
+		return only, 0, nil
+	}
+	bytes := saturatingMul(count, 16)
+	if budget != nil {
+		if err := budget.chargeTemporary(bytes); err != nil {
+			return nil, 0, err
+		}
+	}
+	upserts := make(map[uint64]struct{}, count)
+	copyUpserts := func(change *txChanges) {
+		if change == nil {
+			return
+		}
+		values := change.upsertEdges
+		if nodes {
+			values = change.upsertNodes
+		}
+		maps.Copy(upserts, values)
+	}
+	for _, stage := range tx.changes.orderedChildStages {
+		copyUpserts(stage.changes)
+	}
+	copyUpserts(tx.changes.queryIndexOverlay)
+	copyUpserts(tx.changes)
+	return upserts, bytes, nil
+}
+
 func (plan *queryPlan) indexedNodeIDs(tx *Tx, pattern nodePattern, params map[string]any, limit uint, budget *queryBudget) ([]uint64, bool, error) {
 	if tx.queryIndexesDisabled {
 		return nil, false, nil
@@ -3088,9 +3148,6 @@ func (plan *queryPlan) indexedNodeIDs(tx *Tx, pattern nodePattern, params map[st
 					count += more
 				}
 			}
-			if tx.changes != nil {
-				count += len(tx.changes.upsertNodes)
-			}
 			if best == nil || count < best.count {
 				best = &candidate{definition: definition, value: value, alternate: alternate, valueCount: valueCount, alternateCount: alternateCount, count: count}
 			}
@@ -3100,21 +3157,26 @@ func (plan *queryPlan) indexedNodeIDs(tx *Tx, pattern nodePattern, params map[st
 	if best == nil {
 		return nil, false, nil
 	}
+	upserts, overlayBytes, err := tx.queryIndexUpserts(true, budget)
+	if err != nil {
+		return nil, false, err
+	}
+	defer budget.releaseTemporary(overlayBytes)
 	if indexedCount == 1 && limit != ^uint(0) && len(plan.whereClauses) > 1 {
-		ids, err := plan.boundedFilteredNodeIDs(tx, pattern, best.definition, best.value, best.valueCount+best.alternateCount, params, limit, budget)
+		ids, err := plan.boundedFilteredNodeIDs(tx, pattern, best.definition, best.value, best.valueCount+best.alternateCount, params, limit, upserts, budget)
 		return ids, true, err
 	}
 	lookupLimit := ^uint(0)
 	if len(plan.whereClauses) == 1 {
 		lookupLimit = limit
 	}
-	ids, bytes, err := indexedNodePosting(tx, best.definition, best.value, best.valueCount, lookupLimit, budget)
+	ids, bytes, err := indexedNodePosting(tx, best.definition, best.value, best.valueCount, lookupLimit, upserts, budget)
 	if err != nil {
 		return nil, false, err
 	}
 	postingBytes = saturatingAdd(postingBytes, bytes)
 	if best.alternate != nil {
-		more, bytes, err := indexedNodePosting(tx, best.definition, best.alternate, best.alternateCount, lookupLimit, budget)
+		more, bytes, err := indexedNodePosting(tx, best.definition, best.alternate, best.alternateCount, lookupLimit, upserts, budget)
 		if err != nil {
 			return nil, false, err
 		}
@@ -3160,7 +3222,7 @@ func (plan *queryPlan) indexedNodeLookupLimit(pattern nodePattern, limit, skip i
 	return uint(limit)
 }
 
-func (plan *queryPlan) boundedFilteredNodeIDs(tx *Tx, pattern nodePattern, definition store.PropertyIndexDefinition, value any, postingCount int, params map[string]any, limit uint, budget *queryBudget) ([]uint64, error) {
+func (plan *queryPlan) boundedFilteredNodeIDs(tx *Tx, pattern nodePattern, definition store.PropertyIndexDefinition, value any, postingCount int, params map[string]any, limit uint, upserts map[uint64]struct{}, budget *queryBudget) ([]uint64, error) {
 	normalized, normalizedBytes, err := normalizeMutationValue(value, budget)
 	if err != nil {
 		return nil, err
@@ -3184,9 +3246,7 @@ func (plan *queryPlan) boundedFilteredNodeIDs(tx *Tx, pattern nodePattern, defin
 		}
 	}
 	resultCap := postingCount
-	if tx.changes != nil {
-		resultCap += len(tx.changes.upsertNodes)
-	}
+	resultCap += len(upserts)
 	if limit != ^uint(0) && uint(resultCap) > limit {
 		resultCap = int(limit)
 	}
@@ -3203,10 +3263,8 @@ func (plan *queryPlan) boundedFilteredNodeIDs(tx *Tx, pattern nodePattern, defin
 			if err := budget.check(0, len(results)); err != nil {
 				return err
 			}
-			if tx.changes != nil {
-				if _, changed := tx.changes.upsertNodes[id]; changed {
-					return nil
-				}
+			if _, changed := upserts[id]; changed {
+				return nil
 			}
 			node, readErr := budget.readNode(tx.graph, id)
 			if readErr != nil {
@@ -3235,8 +3293,8 @@ func (plan *queryPlan) boundedFilteredNodeIDs(tx *Tx, pattern nodePattern, defin
 			return nil, err
 		}
 	}
-	if tx.changes != nil {
-		for id := range tx.changes.upsertNodes {
+	if upserts != nil {
+		for id := range upserts {
 			if err := budget.check(1, len(results)); err != nil {
 				return nil, err
 			}
@@ -3359,9 +3417,6 @@ func (plan *queryPlan) indexedEdgeIDs(tx *Tx, pattern edgePattern, params map[st
 				count += more
 			}
 		}
-		if tx.changes != nil {
-			count += len(tx.changes.upsertEdges)
-		}
 		if best == nil || count < best.count {
 			best = &candidate{definition: definition, value: value, alternate: alternate, valueCount: valueCount, alternateCount: alternateCount, count: count}
 		}
@@ -3369,13 +3424,18 @@ func (plan *queryPlan) indexedEdgeIDs(tx *Tx, pattern edgePattern, params map[st
 	if best == nil {
 		return nil, false, nil
 	}
-	ids, bytes, err := indexedEdgePosting(tx, best.definition, best.value, best.valueCount, ^uint(0), budget)
+	upserts, overlayBytes, err := tx.queryIndexUpserts(false, budget)
+	if err != nil {
+		return nil, false, err
+	}
+	defer budget.releaseTemporary(overlayBytes)
+	ids, bytes, err := indexedEdgePosting(tx, best.definition, best.value, best.valueCount, ^uint(0), upserts, budget)
 	if err != nil {
 		return nil, false, err
 	}
 	postingBytes = saturatingAdd(postingBytes, bytes)
 	if best.alternate != nil {
-		more, bytes, err := indexedEdgePosting(tx, best.definition, best.alternate, best.alternateCount, ^uint(0), budget)
+		more, bytes, err := indexedEdgePosting(tx, best.definition, best.alternate, best.alternateCount, ^uint(0), upserts, budget)
 		if err != nil {
 			return nil, false, err
 		}
@@ -3395,10 +3455,8 @@ func (plan *queryPlan) indexedEdgeIDs(tx *Tx, pattern edgePattern, params map[st
 	return ids, true, nil
 }
 
-func indexedNodePosting(tx *Tx, definition store.PropertyIndexDefinition, value any, count int, limit uint, budget *queryBudget) ([]uint64, uint64, error) {
-	if tx.changes != nil {
-		count += len(tx.changes.upsertNodes)
-	}
+func indexedNodePosting(tx *Tx, definition store.PropertyIndexDefinition, value any, count int, limit uint, upserts map[uint64]struct{}, budget *queryBudget) ([]uint64, uint64, error) {
+	count += len(upserts)
 	if limit != ^uint(0) && uint(count) > limit {
 		count = int(limit)
 	}
@@ -3413,10 +3471,8 @@ func indexedNodePosting(tx *Tx, definition store.PropertyIndexDefinition, value 
 		if err := budget.check(0, len(ids)); err != nil {
 			return err
 		}
-		if tx.changes != nil {
-			if _, changed := tx.changes.upsertNodes[id]; changed {
-				return nil
-			}
+		if _, changed := upserts[id]; changed {
+			return nil
 		}
 		node, readErr := budget.readNode(tx.graph, id)
 		if readErr != nil {
@@ -3435,8 +3491,8 @@ func indexedNodePosting(tx *Tx, definition store.PropertyIndexDefinition, value 
 		budget.releaseTemporary(bytes)
 		return nil, 0, err
 	}
-	if tx.changes != nil {
-		for id := range tx.changes.upsertNodes {
+	if upserts != nil {
+		for id := range upserts {
 			if err := budget.check(1, len(ids)); err != nil {
 				budget.releaseTemporary(bytes)
 				return nil, 0, err
@@ -3459,10 +3515,8 @@ func indexedNodePosting(tx *Tx, definition store.PropertyIndexDefinition, value 
 	return ids, bytes, nil
 }
 
-func indexedEdgePosting(tx *Tx, definition store.PropertyIndexDefinition, value any, count int, limit uint, budget *queryBudget) ([]uint64, uint64, error) {
-	if tx.changes != nil {
-		count += len(tx.changes.upsertEdges)
-	}
+func indexedEdgePosting(tx *Tx, definition store.PropertyIndexDefinition, value any, count int, limit uint, upserts map[uint64]struct{}, budget *queryBudget) ([]uint64, uint64, error) {
+	count += len(upserts)
 	if limit != ^uint(0) && uint(count) > limit {
 		count = int(limit)
 	}
@@ -3477,10 +3531,8 @@ func indexedEdgePosting(tx *Tx, definition store.PropertyIndexDefinition, value 
 		if err := budget.check(0, len(ids)); err != nil {
 			return err
 		}
-		if tx.changes != nil {
-			if _, changed := tx.changes.upsertEdges[id]; changed {
-				return nil
-			}
+		if _, changed := upserts[id]; changed {
+			return nil
 		}
 		edge, readErr := budget.readEdge(tx.graph, id)
 		if readErr != nil {
@@ -3499,8 +3551,8 @@ func indexedEdgePosting(tx *Tx, definition store.PropertyIndexDefinition, value 
 		budget.releaseTemporary(bytes)
 		return nil, 0, err
 	}
-	if tx.changes != nil {
-		for id := range tx.changes.upsertEdges {
+	if upserts != nil {
+		for id := range upserts {
 			if err := budget.check(1, len(ids)); err != nil {
 				budget.releaseTemporary(bytes)
 				return nil, 0, err

@@ -225,6 +225,7 @@ type DB struct {
 	memory                            bool
 	pageCleanupErr                    error
 	pages                             *pagestore.DB
+	pageCommit                        func(*pagestore.Tx) error
 	pageTemporary                     string
 	batchMu                           sync.Mutex
 	batchPending                      []*batchRequest
@@ -441,7 +442,11 @@ type txChanges struct {
 	dropEdgeIndexes   map[store.PropertyIndexDefinition]struct{}
 	streamsChanged    bool
 	streamOperations  []store.StreamOperation
-	baseCommitID      uint64
+	// queryIndexOverlay is the parent statement delta. It belongs to changes
+	// rather than Tx so read-only transactions do not grow to carry it.
+	queryIndexOverlay  *txChanges
+	orderedChildStages []*orderedChildStage
+	baseCommitID       uint64
 }
 
 func newTxChanges(baseCommitID uint64) *txChanges {
@@ -4038,8 +4043,12 @@ func (tx *Tx) FindNodesByLabelProperty(label, property string, value any, limit 
 	if !exists {
 		return nil, fmt.Errorf("%w: node property index does not exist", ErrUnsupportedOption)
 	}
-	if tx.changes != nil {
-		for id := range tx.changes.upsertNodes {
+	upserts, _, err := tx.queryIndexUpserts(true, nil)
+	if err != nil {
+		return nil, err
+	}
+	if upserts != nil {
+		for id := range upserts {
 			node, err := tx.graph.ReadNode(id)
 			if err != nil {
 				return nil, err
@@ -4315,8 +4324,12 @@ func (tx *Tx) FindEdgesByTypeProperty(edgeType, property string, value any, limi
 	if !exists {
 		return nil, fmt.Errorf("%w: edge property index does not exist", ErrUnsupportedOption)
 	}
-	if tx.changes != nil {
-		for id := range tx.changes.upsertEdges {
+	upserts, _, err := tx.queryIndexUpserts(false, nil)
+	if err != nil {
+		return nil, err
+	}
+	if upserts != nil {
+		for id := range upserts {
 			edge, err := tx.graph.ReadEdge(id)
 			if err != nil {
 				return nil, err

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"time"
 
 	"github.com/mrchypark/latticedb-go/internal/pagestore"
@@ -393,68 +392,14 @@ func (tx *Tx) commitPages(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if !tx.changefeedApplied {
-		base := store.CloneGraphStateShallow(tx.base)
-		for _, ids := range []map[uint64]struct{}{tx.changes.upsertNodes, tx.changes.deleteNodes} {
-			for id := range ids {
-				old, err := tx.base.ReadNode(id)
-				if err != nil {
-					return err
-				}
-				if old != nil {
-					base.Nodes.CloneShardOnce(id)
-					base.Nodes.Set(id, old)
-				}
-			}
-		}
-		for _, ids := range []map[uint64]struct{}{tx.changes.upsertEdges, tx.changes.deleteEdges} {
-			for id := range ids {
-				old, err := tx.base.ReadEdge(id)
-				if err != nil {
-					return err
-				}
-				if old != nil {
-					base.Edges.CloneShardOnce(id)
-					base.Edges.Set(id, old)
-				}
-			}
-		}
-		for _, ids := range []map[uint64]struct{}{tx.changes.upsertFTS, tx.changes.deleteFTS} {
-			for id := range ids {
-				old, err := tx.base.ReadFTS(id)
-				if err != nil {
-					return err
-				}
-				if old != nil {
-					base.FTS.CloneShardOnce(id)
-					base.FTS.Set(id, old)
-				}
-			}
-		}
-		tx.base = base
-		if err := tx.appendChangefeed(); err != nil {
-			return err
-		}
-		tx.changefeedApplied = true
-	}
-	delta := store.GraphDelta{
-		UpsertNodes: mapKeys(tx.changes.upsertNodes), DeleteNodes: mapKeys(tx.changes.deleteNodes),
-		UpsertEdges: mapKeys(tx.changes.upsertEdges), DeleteEdges: mapKeys(tx.changes.deleteEdges),
-		UpsertFTS: mapKeys(tx.changes.upsertFTS), DeleteFTS: mapKeys(tx.changes.deleteFTS),
-		AppMetadata:       persistedAppMetadataChanges(tx.changes.appMetadata),
-		CreateNodeIndexes: propertyIndexKeys(tx.changes.createNodeIndexes), DropNodeIndexes: propertyIndexKeys(tx.changes.dropNodeIndexes),
-		CreateEdgeIndexes: propertyIndexKeys(tx.changes.createEdgeIndexes), DropEdgeIndexes: propertyIndexKeys(tx.changes.dropEdgeIndexes),
-		NodePropertyKeys: propertyKeyDeltas(tx.changes.upsertNodes, tx.changes.nodePropertyKeys), EdgePropertyKeys: propertyKeyDeltas(tx.changes.upsertEdges, tx.changes.edgePropertyKeys),
-		StreamsChanged: tx.changes.streamsChanged, StreamOperations: tx.changes.streamOperations,
-	}
-	size, err := store.ApplyDeltaSnapshotBytes(tx.base, tx.graph, delta)
+	delta, err := tx.preparePageCommit()
 	if err != nil {
 		return err
 	}
-	if limit := tx.db.maxDatabaseSnapshotBytes; limit != 0 && size > limit {
-		return fmt.Errorf("%w: database snapshot requires %d bytes, limit is %d", ErrResourceLimit, size, limit)
-	}
-	tx.graph.SnapshotBytes = size
+	return tx.commitPreparedPages(ctx, []orderedPageCommit{{tx: tx, delta: delta}}, 0)
+}
+
+func (tx *Tx) commitPreparedPages(ctx context.Context, commits []orderedPageCommit, savepointLimit uint64) error {
 	db := tx.db
 	db.mu.Lock()
 	defer db.mu.Unlock()
@@ -467,7 +412,7 @@ func (tx *Tx) commitPages(ctx context.Context) error {
 	if db.commitID != tx.changes.baseCommitID {
 		return ErrWriteConflict
 	}
-	if db.commitID == ^uint64(0) {
+	if uint64(len(commits)) > ^uint64(0)-db.commitID {
 		return errors.New("commit id space exhausted")
 	}
 	write, err := db.pages.Begin(true)
@@ -476,39 +421,44 @@ func (tx *Tx) commitPages(ctx context.Context) error {
 	}
 	defer write.Rollback()
 	page := &store.PageGraph{Tx: write}
-	if len(delta.UpsertNodes) != 0 || len(delta.DeleteNodes) != 0 {
-		if db.disableVectorIndex {
-			lifecycleBudget := &directSearchBudget{ctx: ctx, maxWork: db.vectorIndexBuildMaxWork, maxBytes: db.vectorIndexBuildMaxLogicalBytes}
-			lifecycleStage := &pageVectorBuildBudget{maxStagedBytes: db.vectorIndexBuildMaxLogicalBytes}
-			if err := invalidatePageVectorIndexesBudget(ctx, page, nil, lifecycleBudget, lifecycleStage); err != nil {
-				return err
-			}
-		} else if db.enableVector {
-			ids := append(slices.Clone(delta.UpsertNodes), delta.DeleteNodes...)
-			slices.Sort(ids)
-			ids = slices.Compact(ids)
-			budget := &directSearchBudget{ctx: ctx, maxWork: db.vectorIndexBuildMaxWork, maxBytes: db.vectorIndexBuildMaxLogicalBytes, annVisitedLimit: ^uint64(0)}
-			if err := applyPageVectorChanges(ctx, page, tx.base, tx.graph, ids, budget); err != nil {
+	// Prune frames only after their archive head was durably published. Use
+	// this transaction so cleanup does not add a separate disk synchronization.
+	if archive := db.backupArchive; archive != nil && archive.ready {
+		if err := page.AcknowledgeArchiveOutbox(ctx, archive.head.CommitID); err != nil {
+			return err
+		}
+	}
+	var catalog store.PageCatalog
+	for i, commit := range commits {
+		var sp *pagestore.Savepoint
+		if savepointLimit != 0 {
+			sp, err = write.BeginSavepoint(savepointLimit)
+			if err != nil {
 				return err
 			}
 		}
-	}
-	ftsBudget := &ftsIndexBudget{maxWork: db.derivedIndexBuildMaxWork, maxBytes: db.derivedIndexBuildMaxLogicalBytes}
-	ftsCtx := store.WithFTSMaintenanceBudget(ctx, ftsBudget)
-	catalog, _, err := page.PageCommit(ftsCtx, tx.graph, db.nextNodeID, db.nextEdgeID, db.commitID+1, delta, db.backupArchive != nil)
-	if err != nil {
-		if errors.Is(err, store.ErrLoadResourceLimit) {
-			return fmt.Errorf("%w: %w", ErrResourceLimit, err)
+		catalog, err = commit.tx.applyPageCommit(ctx, page, commit.delta, db.commitID+uint64(i)+1)
+		if err != nil {
+			if sp != nil {
+				if rollbackErr := sp.Rollback(); rollbackErr != nil {
+					return errors.Join(err, rollbackErr)
+				}
+			}
+			return err
 		}
-		return err
-	}
-	if err = applyPageFTSIndexDelta(ftsCtx, page, tx.base, tx.graph, delta, db.derivedIndexBuildMaxWork, db.derivedIndexBuildMaxLogicalBytes); err != nil {
-		return err
-	}
-	if err = page.MarkSearchIndexesCurrent(catalog.History); err != nil {
-		return err
+		if sp != nil {
+			if err = sp.Commit(); err != nil {
+				return err
+			}
+		}
 	}
 
+	return tx.publishPageCommitLocked(ctx, write, catalog, commits)
+}
+
+func (tx *Tx) publishPageCommitLocked(ctx context.Context, write *pagestore.Tx, catalog store.PageCatalog, commits []orderedPageCommit) error {
+	db := tx.db
+	var err error
 	if err = ctx.Err(); err != nil {
 		return err
 	}
@@ -519,7 +469,12 @@ func (tx *Tx) commitPages(ctx context.Context) error {
 			return err
 		}
 	}
-	if err = write.Commit(); err != nil {
+	commit := db.pageCommit
+	if commit == nil {
+		commit = (*pagestore.Tx).Commit
+	}
+	if err = commit(write); err != nil {
+		err = pageCommitError(err)
 		if unpinned {
 			read, e := db.pages.Begin(false)
 			if e != nil {
@@ -538,17 +493,17 @@ func (tx *Tx) commitPages(ctx context.Context) error {
 			db.graph = reloaded
 		}
 		if errors.Is(err, pagestore.ErrSnapshotGrowth) || errors.Is(err, pagestore.ErrSnapshotWriteLimit) {
-			return fmt.Errorf("%w: %w", ErrResourceLimit, err)
+			return err
 		}
 		db.recoveryRequired = true
-		return errors.Join(ErrCommitOutcomeUnknown, err)
+		return err
 	}
 	read, err := db.pages.Begin(false)
 	if err != nil {
 		db.recoveryRequired = true
 		return errors.Join(ErrCommitOutcomeUnknown, err)
 	}
-	graph, _, err := (&store.PageGraph{Tx: read}).LoadGraphWithAppMetadata(context.Background(), tx.graph.AppMetadata)
+	graph, _, err := (&store.PageGraph{Tx: read}).LoadGraphWithAppMetadata(context.Background(), commits[len(commits)-1].tx.graph.AppMetadata)
 	if err != nil {
 		_ = read.Rollback()
 		db.recoveryRequired = true
@@ -565,8 +520,17 @@ func (tx *Tx) commitPages(ctx context.Context) error {
 			return errors.Join(ErrCommitOutcomeUnknown, err)
 		}
 	}
-	db.notifyStreamsLocked(delta.StreamOperations)
+	for _, commit := range commits {
+		db.notifyStreamsLocked(commit.delta.StreamOperations)
+	}
 	return nil
+}
+
+func pageCommitError(err error) error {
+	if errors.Is(err, pagestore.ErrSnapshotGrowth) || errors.Is(err, pagestore.ErrSnapshotWriteLimit) {
+		return fmt.Errorf("%w: %w", ErrResourceLimit, err)
+	}
+	return errors.Join(ErrCommitOutcomeUnknown, err)
 }
 
 func pageStorageOpenError(err error) error {

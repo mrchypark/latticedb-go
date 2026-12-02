@@ -109,16 +109,23 @@ func (db *DB) Close() error {
 // Tx serializes access to its bbolt transaction. Scans release the mutex
 // between owned records so callbacks can perform nested reads or writes.
 type Tx struct {
-	pairCursor *bolt.Cursor
-	pairBucket string
-	mu         sync.Mutex
-	db         *DB
-	tx         *bolt.Tx
-	writable   bool
-	closed     bool
-	baseSize   int64
-	writeBytes int64
-	writeOps   int64
+	pairCursor       *bolt.Cursor
+	pairBucket       string
+	mu               sync.Mutex
+	db               *DB
+	tx               *bolt.Tx
+	writable         bool
+	closed           bool
+	baseSize         int64
+	writeBytes       int64
+	writeOps         int64
+	writeBudgetLimit uint64
+	writeBudgetUsed  uint64
+	writeBudgetSet   bool
+	savepoint        *Savepoint
+	// savepointRetained conservatively accounts for rollback before-images
+	// retained by bbolt until this physical transaction ends.
+	savepointRetained uint64
 }
 
 func (tx *Tx) check() error {
@@ -126,6 +133,57 @@ func (tx *Tx) check() error {
 		return ErrClosed
 	}
 	return nil
+}
+
+// SetWriteBudget bounds conservative physical write work for this transaction.
+// The charge includes payload and B-tree page allowances. It is an admission
+// budget, not an exact bound on bbolt's dirty memory. It must be set before
+// the first mutation and is never refunded before the transaction finishes.
+func (tx *Tx) SetWriteBudget(limit uint64) error {
+	if tx == nil {
+		return ErrClosed
+	}
+	tx.mu.Lock()
+	defer tx.mu.Unlock()
+	if err := tx.check(); err != nil {
+		return err
+	}
+	if !tx.writable {
+		return ErrReadOnly
+	}
+	if tx.writeBudgetSet || tx.writeBytes != 0 || tx.writeOps != 0 {
+		return errors.New("pagestore: write budget must be set before mutation")
+	}
+	tx.writeBudgetLimit = limit
+	tx.writeBudgetSet = true
+	return nil
+}
+
+func (tx *Tx) reserveWriteWork(cost uint64) error {
+	if !tx.writeBudgetSet {
+		return nil
+	}
+	if tx.writeBudgetUsed > tx.writeBudgetLimit || cost > tx.writeBudgetLimit-tx.writeBudgetUsed {
+		return ErrWriteLimit
+	}
+	tx.writeBudgetUsed += cost
+	return nil
+}
+
+func (tx *Tx) mutationWork(bucket string, key, value []byte) uint64 {
+	pageBytes := uint64(tx.db.db.Info().PageSize)
+	return addWriteWork(addWriteWork(addWriteWork(uint64(len(bucket)), uint64(len(key))), uint64(len(value))), addWriteWork(pageBytes, pageBytes))
+}
+
+func (tx *Tx) bucketWork(bucket string) uint64 {
+	return addWriteWork(uint64(len(bucket)), uint64(tx.db.db.Info().PageSize))
+}
+
+func addWriteWork(total, next uint64) uint64 {
+	if next > ^uint64(0)-total {
+		return ^uint64(0)
+	}
+	return total + next
 }
 
 // Get returns an owned copy of the value. A missing bucket or key returns nil.
@@ -181,7 +239,41 @@ func (tx *Tx) put(bucket string, key, value []byte, owned bool) error {
 	if !tx.writable {
 		return ErrReadOnly
 	}
+	if len(key) == 0 {
+		return bolt.ErrKeyRequired
+	}
+	if len(key) > bolt.MaxKeySize {
+		return bolt.ErrKeyTooLarge
+	}
+	if int64(len(value)) > bolt.MaxValueSize {
+		return bolt.ErrValueTooLarge
+	}
 	b := tx.tx.Bucket([]byte(bucket))
+	var before []byte
+	if b != nil {
+		before = b.Get(key)
+	}
+	work := tx.mutationWork(bucket, key, value)
+	if b == nil {
+		work = addWriteWork(work, tx.bucketWork(bucket))
+	}
+	if tx.savepoint != nil {
+		if b == nil {
+			work = addWriteWork(work, tx.bucketWork(bucket))
+		} else if before != nil {
+			work = addWriteWork(work, tx.mutationWork(bucket, key, before))
+		} else {
+			work = addWriteWork(work, tx.mutationWork(bucket, key, nil))
+		}
+	}
+	if err := tx.reserveWriteWork(work); err != nil {
+		return err
+	}
+	if tx.savepoint != nil {
+		if err := tx.savepoint.record(bucket, key); err != nil {
+			return err
+		}
+	}
 	if b == nil {
 		var err error
 		b, err = tx.tx.CreateBucketIfNotExists([]byte(bucket))
@@ -222,6 +314,23 @@ func (tx *Tx) Delete(bucket string, key []byte) error {
 	b := tx.tx.Bucket([]byte(bucket))
 	if b == nil {
 		return nil
+	}
+	before := b.Get(key)
+	work := tx.mutationWork(bucket, key, nil)
+	if tx.savepoint != nil {
+		if before != nil {
+			work = addWriteWork(work, tx.mutationWork(bucket, key, before))
+		} else {
+			work = addWriteWork(work, tx.mutationWork(bucket, key, nil))
+		}
+	}
+	if err := tx.reserveWriteWork(work); err != nil {
+		return err
+	}
+	if tx.savepoint != nil {
+		if err := tx.savepoint.record(bucket, key); err != nil {
+			return err
+		}
 	}
 	if err := b.Delete(key); err != nil {
 		return fmt.Errorf("pagestore: delete from bucket %q: %w", bucket, err)
@@ -441,6 +550,11 @@ func (tx *Tx) finishLocked() {
 		return
 	}
 	tx.closed = true
+	if tx.savepoint != nil {
+		tx.savepoint.active = false
+		tx.savepoint = nil
+	}
+	tx.savepointRetained = 0
 	tx.pairCursor = nil
 	tx.pairBucket = ""
 	tx.tx = nil

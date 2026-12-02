@@ -16,6 +16,8 @@ import (
 	"github.com/mrchypark/latticedb-go/internal/store"
 )
 
+var errPageOutboxGap = errors.New("page archive outbox has missing frames")
+
 // capturePage uses the committed page catalog and outbox as the page backend's
 // ancestry proof. It never replays the archive into a native in-memory graph.
 func (archive *backupArchive) capturePage(ctx context.Context, now time.Time, graph *store.GraphState, nextNodeID, nextEdgeID, commitID uint64) (BackupMetadata, error) {
@@ -91,6 +93,20 @@ func (archive *backupArchive) capturePage(ctx context.Context, now time.Time, gr
 		if archive.head.CommitID == commitID {
 			return BackupMetadata{}, fmt.Errorf("backup archive already contains a different page base for commit %d", commitID)
 		}
+		// A pending base is not replayable, but commits before it may be. Drain
+		// that prefix before publishing the base so a configuration transition
+		// cannot hide restore points from an interrupted grouped capture.
+		if archive.head.CommitID+1 < commitID {
+			priorCommitID := commitID - 1
+			priorHistory, err := pageCommitHistory(page, priorCommitID)
+			if err != nil {
+				return BackupMetadata{}, err
+			}
+			_, _, err = archive.capturePageOutboxRange(ctx, now, page, catalog.DatabaseID, archive.head.CommitID+1, priorCommitID, archive.headSourceHistory, priorHistory)
+			if err != nil {
+				return BackupMetadata{}, err
+			}
+		}
 		metadata, err := archive.publishBase(ctx, now, graph, nextNodeID, nextEdgeID, commitID, identity)
 		if err == nil {
 			archive.ready = true
@@ -107,39 +123,111 @@ func (archive *backupArchive) capturePage(ctx context.Context, now time.Time, gr
 		archive.ready = true
 		return archive.head, nil
 	}
-	if commitID != archive.head.CommitID+1 {
-		metadata, err := archive.publishBase(ctx, now, graph, nextNodeID, nextEdgeID, commitID, identity)
+	complete, metadata, err := archive.capturePageOutboxRange(ctx, now, page, catalog.DatabaseID, archive.head.CommitID+1, commitID, archive.headSourceHistory, catalog.History)
+	if err != nil {
+		return BackupMetadata{}, err
+	}
+	if !complete {
+		metadata, err = archive.publishBase(ctx, now, graph, nextNodeID, nextEdgeID, commitID, identity)
 		if err == nil {
 			archive.ready = true
 		}
 		return metadata, err
-	}
-	frame, err := pageOutboxFrame(page, commitID)
-	if err != nil {
-		return BackupMetadata{}, err
-	}
-	if frame == nil {
-		metadata, err := archive.publishBase(ctx, now, graph, nextNodeID, nextEdgeID, commitID, identity)
-		if err == nil {
-			archive.ready = true
-		}
-		return metadata, err
-	}
-	history := extendPageHistory(archive.headSourceHistory, frame)
-	if history != catalog.History {
-		return BackupMetadata{}, errors.New("page archive outbox does not extend the archived ancestry")
-	}
-	if historyAtCommit, err := pageCommitHistory(page, commitID); err != nil {
-		return BackupMetadata{}, err
-	} else if historyAtCommit != history {
-		return BackupMetadata{}, errors.New("page outbox history does not match commit history")
-	}
-	metadata, err := archive.publishPageSegment(ctx, now, commitID, frame, backupSourceHistory{databaseID: catalog.DatabaseID, history: history})
-	if err != nil {
-		return BackupMetadata{}, err
 	}
 	archive.ready = true
 	return metadata, nil
+}
+
+// capturePageOutboxRange publishes a complete replayable page range. It
+// validates the complete range before publishing its first segment. A false
+// result means the range has neither frames nor a grouped-outbox certificate,
+// which is the legacy/no-backup fallback case.
+func (archive *backupArchive) capturePageOutboxRange(ctx context.Context, now time.Time, page *store.PageGraph, databaseID string, first, last uint64, history, want [sha256.Size]byte) (bool, BackupMetadata, error) {
+	complete, err := validatePageOutboxRange(ctx, page, first, last, history, want)
+	if err != nil || !complete {
+		return complete, BackupMetadata{}, err
+	}
+	var metadata BackupMetadata
+	for next := first; ; next++ {
+		frame, err := pageOutboxFrame(page, next)
+		if err != nil {
+			return false, BackupMetadata{}, err
+		}
+		// validatePageOutboxRange verified this frame from the same read snapshot.
+		history = extendPageHistory(history, frame)
+		metadata, err = archive.publishPageSegment(ctx, now, next, frame, backupSourceHistory{databaseID: databaseID, history: history})
+		if err != nil {
+			return false, BackupMetadata{}, err
+		}
+		if next == last {
+			break
+		}
+	}
+	return true, metadata, nil
+}
+
+// validatePageOutboxRange proves that every commit after the archived head can
+// be published in order. It reads each frame twice at most, so recovery does
+// not retain an unbounded backlog in memory before publication.
+func validatePageOutboxRange(ctx context.Context, page *store.PageGraph, first, last uint64, history, want [sha256.Size]byte) (bool, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var present, missing bool
+	for commitID := first; ; commitID++ {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		frame, err := pageOutboxFrame(page, commitID)
+		if err != nil {
+			return false, err
+		}
+		if frame == nil {
+			missing = true
+		} else {
+			present = true
+		}
+		if commitID == last {
+			break
+		}
+	}
+	if !present {
+		grouped, err := page.ArchiveOutboxGroupOverlaps(ctx, first, last)
+		if err != nil {
+			return false, err
+		}
+		if grouped {
+			return false, errPageOutboxGap
+		}
+		return false, nil
+	}
+	if missing {
+		return false, errPageOutboxGap
+	}
+	for commitID := first; ; commitID++ {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		frame, err := pageOutboxFrame(page, commitID)
+		if err != nil {
+			return false, err
+		}
+		history = extendPageHistory(history, frame)
+		historyAtCommit, err := pageCommitHistory(page, commitID)
+		if err != nil {
+			return false, err
+		}
+		if historyAtCommit != history {
+			return false, errors.New("page outbox history does not match commit history")
+		}
+		if commitID == last {
+			break
+		}
+	}
+	if history != want {
+		return false, errors.New("page archive outbox does not extend the archived ancestry")
+	}
+	return true, nil
 }
 
 func archiveHasMatchingPageBase(ctx context.Context, archive *backupArchive, catalog store.PageCatalog) (bool, error) {

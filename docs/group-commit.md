@@ -1,8 +1,9 @@
 # Group commit
 
 `DB.Batch` and `DB.BatchContext` coalesce independent concurrent write
-requests into a single WAL commit. A successful group shares one WAL
-commit and synchronization; a callback failure rolls back the group in full.
+requests into a single transaction. A successful group shares one physical
+commit; a callback failure rolls back the group in full. This is not a
+sequence of independently committed transactions.
 
 ## Coalescing rules
 
@@ -15,15 +16,16 @@ commit and synchronization; a callback failure rolls back the group in full.
 
 ## Durability
 
-Success is returned only after WAL synchronization finishes. `DurabilityFull` uses the platform's
-stronger persistence primitive; `DurabilityStandard` uses the standard one.
-The configured durability guarantee is identical to `Update`.
+Success is returned only after the transaction's durable commit completes,
+with the same backend behavior as `Update`. The legacy WAL backend synchronizes
+the WAL; the page backend commits through bbolt. The benchmark below measures
+the legacy WAL backend and must not be interpreted as a page-backend result.
 
 ## Error and cancellation semantics
 
-- **Any callback error, cancellation observed before WAL commit, or
+- **Any callback error, cancellation observed before commit, or
   `runtime.Goexit` aborts the whole group.** Errors may originate from a peer. No automatic retries.
-- **Cancel after WAL write begins** may still return `nil` or
+- **Cancel after commit begins** may still return `nil` or
   `ErrCommitOutcomeUnknown` — same as `Update`. An unknown outcome fences
   further writes until reopen; recovery may find the entire group or none of it.
 - **Context cancelled but callback running:** the caller must wait until
@@ -54,6 +56,29 @@ The configured durability guarantee is identical to `Update`.
 
 A sequential single caller still incurs the 1 ms collection delay with
 no amortisation benefit. Use `Update` or `UpdateContext` instead.
+
+## Ordered independent updates
+
+`DB.OrderedUpdate` and `DB.OrderedUpdateContext` accept up to 32 callbacks
+on a page-backed database. Callbacks run once, in order. Each accepted
+callback sees earlier accepted changes; a rejected callback is discarded and
+later callbacks continue. Accepted changes share one physical page commit.
+
+Each result reports whether the callback ran, its outcome, its error, and the
+commit ID for a committed callback. A non-nil group error leaves all results
+unsettled: even a rejection may have depended on earlier tentative changes.
+`ErrCommitOutcomeUnknown` means the group may have committed. Reopen the
+database and inspect application receipts before deciding whether to retry.
+
+Cancellation before the physical commit aborts the group; cancellation does
+not interrupt a callback or prove that an already-started commit failed.
+Callbacks must not retain their transaction, begin another write on the same
+database, or perform external side effects that depend on rollback. The
+savepoint journal is limited to 16 MiB per group. This limit and ordinary
+database resource limits may reject an individual callback. The group also
+has a 64 MiB conservative page-write work budget. This is an admission
+measure, not a limit on process memory. Intermediate graph states and memory
+allocated by callbacks are not bounded by that budget.
 
 ## Measured batching effect
 

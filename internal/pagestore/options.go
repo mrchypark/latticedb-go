@@ -11,6 +11,9 @@ var (
 	ErrSnapshotWriteLimit = errors.New("pagestore: write exceeds snapshot growth limit")
 	ErrInvalidOptions     = errors.New("pagestore: invalid options")
 	ErrValueTooLarge      = errors.New("pagestore: value exceeds read limit")
+	ErrSavepointActive    = errors.New("pagestore: savepoint is already active")
+	ErrSavepointLimit     = errors.New("pagestore: savepoint exceeds memory limit")
+	ErrWriteLimit         = errors.New("pagestore: write exceeds work budget")
 )
 
 var ErrUnsupportedPlatform = errors.New("page storage is unavailable on this platform")

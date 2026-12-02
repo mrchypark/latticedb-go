@@ -7,8 +7,8 @@ import (
 )
 
 // Batch coalesces concurrent callbacks into one managed transaction. Success
-// means the group's WAL commit has been synchronized with the configured
-// durability. Any callback failure rolls back the whole group; errors can come
+// means the group's physical commit completed with the same durability as
+// Update. Any callback failure rolls back the whole group; errors can come
 // from a peer. Callbacks run sequentially, without automatic retries.
 //
 // Collection waits up to 1ms or 32 requests. At most 32 further requests may
@@ -38,8 +38,8 @@ func (db *DB) Batch(fn func(*Tx) error) error {
 }
 
 // BatchContext is Batch with an explicit context for cancellation.
-// Cancellation observed before WAL commit aborts the collected group. Once
-// the WAL write begins, the commit can still succeed. The caller waits for
+// Cancellation observed before commit aborts the collected group. Once
+// commit begins, it can still succeed. The caller waits for
 // execution to finish even when ctx is canceled; callbacks are not interrupted.
 func (db *DB) BatchContext(ctx context.Context, fn func(*Tx) error) error {
 	inner, err := db.requireOpen()

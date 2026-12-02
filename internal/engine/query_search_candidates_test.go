@@ -159,6 +159,152 @@ func TestApproximateVectorDirtyTransactionFallsBackToSnapshotScan(t *testing.T) 
 	}
 }
 
+func TestOrderedChildOverlayFTSCandidateFallsBackForPriorChild(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "ordered-overlay-fts"), OpenOptions{
+		Create: true, PageStorage: true, FTSProperties: []string{"text"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.Update(func(tx *Tx) error {
+		_, err := tx.CreateNode(CreateNodeOptions{Properties: map[string]any{"text": "base"}})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	parent, err := db.Begin(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parent.Rollback()
+	first, err := parent.beginOrderedChildOverlay()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := first.tx.CreateNode(CreateNodeOptions{Properties: map[string]any{"text": "needle"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := first.accept(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	second, err := parent.beginOrderedChildOverlay()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.reject()
+	if querySearchSnapshotClean(second.tx) {
+		t.Fatal("prior FTS child write left page candidate path enabled")
+	}
+	result, err := second.tx.QueryContext(context.Background(), `MATCH (n) WHERE n.text @@ "needle" RETURN n`, nil, QueryOptions{})
+	if err != nil || len(result.Rows) != 1 || result.Rows[0]["n"].(Node).ID != want.ID {
+		t.Fatalf("prior-child FTS rows=%v err=%v, want node %d", result.Rows, err, want.ID)
+	}
+}
+
+func TestOrderedChildOverlayMetadataAndStreamsKeepFTSCandidate(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "ordered-overlay-search-clean"), OpenOptions{
+		Create: true, PageStorage: true, FTSProperties: []string{"text"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.Update(func(tx *Tx) error {
+		for i := 0; i < 1_000; i++ {
+			text := "ordinary document"
+			if i == 777 {
+				text = "needle"
+			}
+			if _, err := tx.CreateNode(CreateNodeOptions{Properties: map[string]any{"text": text}}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	parent, err := db.Begin(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parent.Rollback()
+	first, err := parent.beginOrderedChildOverlay()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := first.tx.PutAppMetadata([]byte("request-id"), []byte("one")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.tx.PublishStreamGetSequence("events", "created", map[string]any{"request": int64(1)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.accept(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	second, err := parent.beginOrderedChildOverlay()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.reject()
+	if !querySearchSnapshotClean(second.tx) {
+		t.Fatal("metadata and stream-only prior child disabled the page FTS candidate")
+	}
+	result, err := second.tx.QueryContext(context.Background(), `MATCH (n) WHERE n.text @@ "needle" RETURN id(n) AS id`, nil, QueryOptions{MaxWork: 32, MaxBytes: 64 << 10})
+	if err != nil || len(result.Rows) != 1 {
+		t.Fatalf("metadata and stream prior-child query rows=%v err=%v", result.Rows, err)
+	}
+}
+
+func TestOrderedChildOverlayVectorCandidateFallsBackForPriorChild(t *testing.T) {
+	namespace := VectorNamespace{Property: "embedding", Scope: "Group", Dimensions: 2, Metric: VectorMetricL2}
+	db, err := Open(filepath.Join(t.TempDir(), "ordered-overlay-vector"), OpenOptions{
+		Create: true, PageStorage: true, EnableVector: true, VectorDimensions: 2,
+		VectorIndexMode: VectorIndexHNSWSynchronous, VectorNamespaces: []VectorNamespace{namespace},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.Update(func(tx *Tx) error {
+		_, err := tx.CreateNode(CreateNodeOptions{Labels: []string{"Group"}, Properties: map[string]any{"embedding": []float32{10, 0}}})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	parent, err := db.Begin(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parent.Rollback()
+	first, err := parent.beginOrderedChildOverlay()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := first.tx.CreateNode(CreateNodeOptions{Labels: []string{"Group"}, Properties: map[string]any{"embedding": []float32{0, 0}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := first.accept(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	second, err := parent.beginOrderedChildOverlay()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.reject()
+	if querySearchSnapshotClean(second.tx) {
+		t.Fatal("prior vector child write left page candidate path enabled")
+	}
+	result, err := second.tx.QueryContext(context.Background(), `MATCH (n:Group) WHERE n.embedding <=> $vector RETURN n LIMIT 1`, map[string]any{"vector": []float32{0, 0}}, QueryOptions{
+		VectorNamespace: &namespace, ApproximateVector: true,
+	})
+	if err != nil || len(result.Rows) != 1 || result.Rows[0]["n"].(Node).ID != want.ID {
+		t.Fatalf("prior-child vector rows=%v err=%v, want node %d", result.Rows, err, want.ID)
+	}
+}
+
 func TestApproximateVectorInvariantValidationKeepsEmptyScopeSemantics(t *testing.T) {
 	namespace := VectorNamespace{Property: "embedding", Scope: "Present", Dimensions: 2, Metric: VectorMetricL2}
 	db, err := Open(filepath.Join(t.TempDir(), "vector-empty"), OpenOptions{
