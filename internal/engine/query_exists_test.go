@@ -31,7 +31,6 @@ func TestParseExistsPredicate(t *testing.T) {
 		t.Fatalf("STARTS WITH was rejected: %v", err)
 	}
 	for _, text := range []string{
-		`EXISTS { MATCH (n)-[:LINK*1..2]->(m) }`,
 		`EXISTS { MATCH (n) WITH n }`,
 		`EXISTS { MATCH (n) RETURN n }`,
 		`EXISTS { MATCH (n) SET n.changed = true }`,

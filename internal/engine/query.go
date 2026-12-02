@@ -1824,6 +1824,8 @@ func valueExprBindings(expr valueExpr) []string {
 			}
 		}
 		return names
+	case countSubqueryExpr:
+		return nil
 	default:
 		panic("unsupported value expression")
 	}
@@ -1952,54 +1954,70 @@ func parseMatchQueryPartWithPathIndex(query string, optional bool, pathIndex *in
 		if err := parsePlanReturn(plan, tail); err != nil {
 			return nil, err
 		}
-	case " SET ":
-		setText, returnKeyword, returnTail := splitOnNextClause(tail, " RETURN ")
-		setClauses, err := parseSetClauses(setText)
-		if err != nil {
+	case " SET ", " CREATE ", " REMOVE ", " DETACH DELETE ", " DELETE ":
+		if err := parseMutationTerminals(plan, nextKeyword, tail); err != nil {
 			return nil, err
 		}
-		plan.setClauses = setClauses
-		if returnKeyword != "" {
-			if err := parsePlanReturn(plan, returnTail); err != nil {
-				return nil, err
-			}
-		}
-	case " CREATE ":
-		createText, returnKeyword, returnTail := splitOnNextClause(tail, " RETURN ")
-		createClause, err := parseCreateClause(createText)
-		if err != nil {
-			return nil, err
-		}
-		plan.createClause = createClause
-		if returnKeyword != "" {
-			if err := parsePlanReturn(plan, returnTail); err != nil {
-				return nil, err
-			}
-		}
-	case " REMOVE ":
-		removeText, returnKeyword, returnTail := splitOnNextClause(tail, " RETURN ")
-		removeClause, err := parseRemoveClause(removeText)
-		if err != nil {
-			return nil, err
-		}
-		plan.removeClause = removeClause
-		if returnKeyword != "" {
-			if err := parsePlanReturn(plan, returnTail); err != nil {
-				return nil, err
-			}
-		}
-	case " DETACH DELETE ", " DELETE ":
-		deleteClause, err := parseDeleteClause(tail, nextKeyword == " DETACH DELETE ")
-		if err != nil {
-			return nil, err
-		}
-		plan.deleteClause = deleteClause
 	case "":
 	default:
 		return nil, fmt.Errorf("unsupported terminal clause %q", nextKeyword)
 	}
 
 	return plan, nil
+}
+
+func parseMutationTerminals(plan *queryPlan, keyword, tail string) error {
+	for keyword != "" {
+		switch keyword {
+		case " RETURN ":
+			return parsePlanReturn(plan, tail)
+		case " SET ":
+			setText, nextKeyword, nextTail := splitOnNextClause(tail, " SET ", " CREATE ", " REMOVE ", " DETACH DELETE ", " DELETE ", " RETURN ")
+			setClauses, err := parseSetClauses(setText)
+			if err != nil {
+				return err
+			}
+			plan.setClauses = append(plan.setClauses, setClauses...)
+			keyword, tail = nextKeyword, nextTail
+		case " CREATE ":
+			if plan.createClause != nil {
+				return errors.New("multiple CREATE terminal clauses are not supported")
+			}
+			createText, nextKeyword, nextTail := splitOnNextClause(tail, " SET ", " CREATE ", " REMOVE ", " DETACH DELETE ", " DELETE ", " RETURN ")
+			createClause, err := parseCreateClause(createText)
+			if err != nil {
+				return err
+			}
+			plan.createClause = createClause
+			keyword, tail = nextKeyword, nextTail
+		case " REMOVE ":
+			removeText, nextKeyword, nextTail := splitOnNextClause(tail, " SET ", " CREATE ", " REMOVE ", " DETACH DELETE ", " DELETE ", " RETURN ")
+			removeClause, err := parseRemoveClause(removeText)
+			if err != nil {
+				return err
+			}
+			if plan.removeClause == nil {
+				plan.removeClause = removeClause
+			} else {
+				plan.removeClause.Items = append(plan.removeClause.Items, removeClause.Items...)
+			}
+			keyword, tail = nextKeyword, nextTail
+		case " DETACH DELETE ", " DELETE ":
+			if plan.deleteClause != nil {
+				return errors.New("multiple DELETE clauses are not supported")
+			}
+			deleteText, nextKeyword, nextTail := splitOnNextClause(tail, " RETURN ")
+			deleteClause, err := parseDeleteClause(deleteText, keyword == " DETACH DELETE ")
+			if err != nil {
+				return err
+			}
+			plan.deleteClause = deleteClause
+			keyword, tail = nextKeyword, nextTail
+		default:
+			return fmt.Errorf("unsupported terminal clause %q", keyword)
+		}
+	}
+	return nil
 }
 
 func parseUnwindQuery(query string) (*queryPlan, error) {
@@ -2019,7 +2037,7 @@ func parseUnwindQueryPart(query string, allowNoTerminal bool) (*queryPlan, error
 		return nil, err
 	}
 
-	varText, nextKeyword, afterVar := splitOnNextClause(tail, " OPTIONAL MATCH ", " MATCH ", " CREATE ", " MERGE ", " RETURN ")
+	varText, nextKeyword, afterVar := splitOnNextClause(tail, " OPTIONAL MATCH ", " MATCH ", " CREATE ", " MERGE ", " SET ", " REMOVE ", " DETACH DELETE ", " DELETE ", " RETURN ")
 	varName, err := parseQueryIdentifier(varText)
 	if err != nil {
 		return nil, fmt.Errorf("invalid UNWIND binding %q", query)
@@ -2035,9 +2053,9 @@ func parseUnwindQueryPart(query string, allowNoTerminal bool) (*queryPlan, error
 	case " MERGE ":
 		plan = &queryPlan{}
 		err = parseMergeTail(plan, afterVar)
-	case " RETURN ":
+	case " SET ", " REMOVE ", " DETACH DELETE ", " DELETE ", " RETURN ":
 		plan = &queryPlan{}
-		err = parsePlanReturn(plan, afterVar)
+		err = parseMutationTerminals(plan, nextKeyword, afterVar)
 	default:
 		if allowNoTerminal && nextKeyword == "" {
 			plan = &queryPlan{}
@@ -2054,24 +2072,17 @@ func parseUnwindQueryPart(query string, allowNoTerminal bool) (*queryPlan, error
 
 func parseCreateQuery(query string) (*queryPlan, error) {
 	rest := strings.TrimSpace(strings.TrimPrefix(query, "CREATE "))
-	createText, nextKeyword, tail := splitOnNextClause(rest, " RETURN ")
+	createText, nextKeyword, tail := splitOnNextClause(rest, " SET ", " REMOVE ", " DETACH DELETE ", " DELETE ", " RETURN ")
 	patterns, err := parseCreatePatterns(createText)
 	if err != nil {
 		return nil, err
 	}
 
 	plan := &queryPlan{createPatterns: patterns}
-	switch nextKeyword {
-	case "":
-		return plan, nil
-	case " RETURN ":
-		if err := parsePlanReturn(plan, tail); err != nil {
-			return nil, err
-		}
-		return plan, nil
-	default:
-		return nil, fmt.Errorf("unsupported terminal clause %q", nextKeyword)
+	if err := parseMutationTerminals(plan, nextKeyword, tail); err != nil {
+		return nil, err
 	}
+	return plan, nil
 }
 
 func (plan *queryPlan) mutates() bool {
@@ -8083,6 +8094,11 @@ func parseValueExpr(text string) (valueExpr, error) {
 		return literalExpr{Value: number}, nil
 	}
 	if expr, ok, err := parseCaseExpr(text); err != nil {
+		return nil, err
+	} else if ok {
+		return expr, nil
+	}
+	if expr, ok, err := parseCountSubqueryExpr(text); err != nil {
 		return nil, err
 	} else if ok {
 		return expr, nil

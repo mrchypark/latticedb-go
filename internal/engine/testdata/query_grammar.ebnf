@@ -6,16 +6,19 @@ with-clause    = [DISTINCT] projection {"," projection} [WHERE predicates]
 match-query    = match-clause {match-clause} [match-terminal]
 match-clause   = [OPTIONAL] MATCH patterns [WHERE predicates]
 match-terminal = RETURN return-tail
-                | SET assignments [RETURN return-tail]
-                | CREATE create-pattern {"," create-pattern} [RETURN return-tail]
                 | MERGE merge-tail
-                | REMOVE removals [RETURN return-tail]
+                | mutation-clause {mutation-clause} [RETURN return-tail]
+mutation-clause
+               = SET assignments
+                | CREATE create-pattern {"," create-pattern}
+                | REMOVE removals
                 | [DETACH] DELETE bindings
-create-query   = CREATE create-pattern {"," create-pattern} [RETURN return-tail]
+create-query   = CREATE create-pattern {"," create-pattern} {mutation-clause} [RETURN return-tail]
 create-pattern = node-pattern | node-pattern {relationship node-pattern}
 unwind-query   = UNWIND expression AS binding RETURN return-tail
-                | UNWIND expression AS binding CREATE create-pattern {"," create-pattern} [RETURN return-tail]
+                | UNWIND expression AS binding CREATE create-pattern {"," create-pattern} {mutation-clause} [RETURN return-tail]
                 | UNWIND expression AS binding MERGE merge-tail
+                | UNWIND expression AS binding mutation-clause {mutation-clause} [RETURN return-tail]
                 | UNWIND expression AS binding match-query
 merge-query    = MERGE merge-tail
 merge-tail     = merge-pattern merge-actions [SET assignments] [RETURN return-tail]
@@ -84,7 +87,8 @@ unary-expression
 power-expression
                = primary-expression ["^" unary-expression]
 primary-expression
-               = value | binding | property-access | function-call | subscript-expression | case-expression | list-comprehension | list-predicate | map-projection | "(" expression ")"
+               = value | binding | property-access | function-call | subscript-expression | case-expression | count-subquery | list-comprehension | list-predicate | map-projection | "(" expression ")"
+count-subquery = COUNT "{" MATCH patterns [WHERE predicates] "}"
 list-comprehension
                = "[" identifier IN expression [WHERE predicates] ["|" expression] "]"
 map-projection = binding "{" [map-projection-item {"," map-projection-item}] "}"

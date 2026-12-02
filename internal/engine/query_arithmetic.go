@@ -219,10 +219,17 @@ func hasArithmeticSyntax(text string) bool {
 		if scanQueryString(text, index, &quote) {
 			continue
 		}
-		if depth == 0 && matchKeywordAt(text, index, "CASE") {
-			if endPos := findCaseEnd(text, index); endPos > index {
-				index = endPos - 1
-				continue
+		if depth == 0 && (matchKeywordAt(text, index, "CASE") || matchKeywordAt(text, index, "COUNT")) {
+			if matchKeywordAt(text, index, "CASE") {
+				if endPos := findCaseEnd(text, index); endPos > index {
+					index = endPos - 1
+					continue
+				}
+			} else if bracePos := strings.IndexByte(text[index:], '{'); bracePos > 0 && strings.TrimSpace(text[index+5:index+bracePos]) == "" {
+				if endPos := findMatchingBrace(text, index+bracePos, '{', '}'); endPos >= 0 {
+					index = endPos
+					continue
+				}
 			}
 		}
 		switch text[index] {

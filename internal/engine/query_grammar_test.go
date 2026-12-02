@@ -15,7 +15,7 @@ import (
 	"testing"
 )
 
-const auditedCypherParserDigest = "a1d8f9001296f072f5ea6e90a0b6bf556c95bc2ebf9fc0769acfd461dac52766"
+const auditedCypherParserDigest = "5ea2fc8bca15a408b16dd2686d188572b574a97bde09286ad4d05cb10d5b3af9"
 
 func TestSupportedCypherGrammarContract(t *testing.T) {
 	grammar, err := os.ReadFile(filepath.Join("testdata", "query_grammar.ebnf"))
@@ -270,6 +270,11 @@ func TestQueryGrammarMatrix(t *testing.T) {
 		"list predicates":                      `MATCH (n) WHERE any(x IN n.tags WHERE x = "go") AND all(x IN n.scores WHERE x > 0) AND none(x IN n.tags WHERE x = "bad") AND single(x IN n.tags WHERE x = "go") RETURN n`,
 		"map projection":                       `MATCH (n) RETURN n { .name, tagCount: size(n.tags), .* } AS info`,
 		"regex match":                          `MATCH (n) WHERE n.name =~ "Al.*" RETURN n`,
+		"create then mutation":                 `CREATE (n) SET n.active = true`,
+		"multiple terminals":                   `MATCH (n) SET n.active = true REMOVE n.name`,
+		"delete then return":                   `MATCH (n) DELETE n RETURN n`,
+		"count subquery":                       `MATCH (n) WHERE COUNT { MATCH (n)-[:KNOWS]->(m) } > 0 RETURN COUNT { MATCH (n)-[:KNOWS]->(m) } AS c`,
+		"exists variable length":               `MATCH (n) WHERE EXISTS { MATCH (n)-[:KNOWS*1..2]->(m) } RETURN n`,
 		"order by binding":                     `MATCH (n) RETURN n ORDER BY n`,
 		"limit zero":                           `MATCH (n) RETURN n.name LIMIT 0`,
 		"parameterized limit":                  `MATCH (n) RETURN n.name LIMIT $limit`,
@@ -393,9 +398,6 @@ func TestQueryGrammarMatrix(t *testing.T) {
 		"create edge missing type":                   `MATCH (a), (b) CREATE (a)-[]->(b)`,
 		"create undirected edge":                     `MATCH (a), (b) CREATE (a)-[:KNOWS]-(b)`,
 		"create edge trailing text":                  `MATCH (a), (b) CREATE (a)-[:KNOWS {since: 2024} trailing]->(b)`,
-		"create then mutation":                       `CREATE (n) SET n.active = true`,
-		"multiple terminals":                         `MATCH (n) SET n.active = true REMOVE n.name`,
-		"delete then return":                         `MATCH (n) DELETE n RETURN n`,
 		"duplicate return alias":                     `MATCH (n) RETURN id(n) AS value, n.name AS value`,
 		"distinct hidden order":                      `MATCH (n) RETURN DISTINCT n.name ORDER BY id(n)`,
 		"empty distinct return":                      `MATCH (n) RETURN DISTINCT`,
