@@ -70,6 +70,50 @@ unsettled: even a rejection may have depended on earlier tentative changes.
 `ErrCommitOutcomeUnknown` means the group may have committed. Reopen the
 database and inspect application receipts before deciding whether to retry.
 
+`OrderedUpdate` can reject an item after its callback returns nil, including
+when page preparation exceeds a resource limit. It can then execute and commit
+a later callback before returning the results. A caller cannot use its result
+slice to record the rejection before that later callback.
+
+Callers requiring that ordering can use `OrderedUpdateStopOnRejection` or its
+context form. At the first rejected item, these methods stop before the next
+callback and roll back the entire group before the physical commit. They
+return `ErrOrderedUpdateRejected`; all item outcomes remain unsettled and the
+triggering item's error is retained in its result. If rollback itself fails,
+the database is fenced and returns `ErrRecoveryRequired` instead. The existing
+`OrderedUpdate` behavior remains unchanged. Node and edge ID reservations can
+still leave gaps, as with a rolled-back `Update`.
+
+The triggering error may depend on the tentative prefix that was rolled back.
+It is not a durable rejection receipt. Restart from the last durable application
+checkpoint, re-evaluate the prefix and command in order using the original
+request IDs, and commit any rejection receipt and progress atomically before
+applying the suffix. A resource-limit rejection can depend on cumulative group
+work; retrying with smaller groups or serial `Update` may be appropriate. Do not
+automatically rerun callbacks or treat an unknown commit outcome as an abort:
+reopen and reconcile existing receipts first. This API does not itself create
+or persist rejection receipts.
+
+For an in-group receipt, `OrderedUpdateItems` accepts an `Apply` and an
+optional `OnReject` callback per item. A handler runs against a fresh
+transaction after the rejected changes are discarded. It sees accepted
+predecessors and can write the application's rejection receipt; the next item
+runs only after that handler has passed validation and page preparation. The
+receipt is visible to the next item but becomes durable only when the shared
+commit and required publication complete.
+
+A nil handler or any handler failure aborts the whole group before a later
+item runs. The handler uses the same cumulative resource budgets, so recording
+a receipt is not guaranteed under exhaustion. A rejected result retains the
+original error and has no command commit ID; an accepted handler consumes a
+logical commit ID, so successful command IDs can have gaps. Even a group with
+only handled rejections can commit handler effects. Callers must preserve
+canonical receipts for duplicate request IDs, avoid external side effects in
+callbacks, and reconcile receipts after any unknown commit outcome.
+Resource-limit causes can depend on group composition. The application must
+decide whether they represent a durable command rejection; otherwise the handler
+should return an error and let the group abort for recovery or a smaller batch.
+
 Cancellation before the physical commit aborts the group; cancellation does
 not interrupt a callback or prove that an already-started commit failed.
 Callbacks must not retain their transaction, begin another write on the same

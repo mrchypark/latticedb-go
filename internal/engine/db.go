@@ -226,6 +226,7 @@ type DB struct {
 	pageCleanupErr                    error
 	pages                             *pagestore.DB
 	pageCommit                        func(*pagestore.Tx) error
+	pageRollback                      func(*pagestore.Tx) error
 	pageTemporary                     string
 	batchMu                           sync.Mutex
 	batchPending                      []*batchRequest

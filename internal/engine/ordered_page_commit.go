@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"slices"
+	"syscall"
 
 	"github.com/mrchypark/latticedb-go/internal/pagestore"
 	"github.com/mrchypark/latticedb-go/internal/store"
@@ -37,7 +40,21 @@ const (
 // commitOrderedPages runs each child once. The caller must finish the parent
 // after this returns. Unsettled results share the returned group error.
 func (tx *Tx) commitOrderedPages(ctx context.Context, callbacks []func(*Tx) error, savepointLimit uint64) ([]orderedPageResult, error) {
-	results := make([]orderedPageResult, len(callbacks))
+	return tx.commitOrderedPagesWithRejectionPolicy(ctx, callbacks, savepointLimit, false)
+}
+
+// commitOrderedPagesWithRejectionPolicy optionally aborts the physical group
+// before another callback can run after a logical rejection.
+func (tx *Tx) commitOrderedPagesWithRejectionPolicy(ctx context.Context, callbacks []func(*Tx) error, savepointLimit uint64, stopOnRejection bool) (results []orderedPageResult, groupErr error) {
+	items := make([]OrderedUpdateItem, len(callbacks))
+	for i, callback := range callbacks {
+		items[i].Apply = callback
+	}
+	return tx.commitOrderedPageItems(ctx, items, savepointLimit, stopOnRejection, false)
+}
+
+func (tx *Tx) commitOrderedPageItems(ctx context.Context, items []OrderedUpdateItem, savepointLimit uint64, stopOnRejection, itemAPI bool) (results []orderedPageResult, groupErr error) {
+	results = make([]orderedPageResult, len(items))
 	if tx == nil || tx.closed || tx.changes == nil {
 		return results, ErrInactiveTx
 	}
@@ -58,7 +75,7 @@ func (tx *Tx) commitOrderedPages(ctx context.Context, callbacks []func(*Tx) erro
 	if err := ctx.Err(); err != nil {
 		return results, err
 	}
-	if len(callbacks) == 0 {
+	if len(items) == 0 {
 		return results, nil
 	}
 	if savepointLimit == 0 {
@@ -89,7 +106,16 @@ func (tx *Tx) commitOrderedPages(ctx context.Context, callbacks []func(*Tx) erro
 	}
 	if err = write.SetWriteBudget(orderedPageWriteWorkLimit); err != nil {
 		db.mu.Unlock()
-		_ = write.Rollback()
+		rollback := write.Rollback
+		if stopOnRejection && db.pageRollback != nil {
+			rollback = func() error { return db.pageRollback(write) }
+		}
+		if rollbackErr := rollback(); stopOnRejection && rollbackErr != nil {
+			db.mu.Lock()
+			db.recoveryRequired = true
+			db.mu.Unlock()
+			return results, errors.Join(err, ErrRecoveryRequired, rollbackErr)
+		}
 		return results, err
 	}
 	page := &store.PageGraph{Tx: write}
@@ -97,22 +123,150 @@ func (tx *Tx) commitOrderedPages(ctx context.Context, callbacks []func(*Tx) erro
 		err = page.AcknowledgeArchiveOutbox(ctx, archive.head.CommitID)
 	}
 	db.mu.Unlock()
-	defer write.Rollback()
+	rollback := write.Rollback
+	if stopOnRejection && db.pageRollback != nil {
+		rollback = func() error { return db.pageRollback(write) }
+	}
+	rollbackMayBeClosed := false
+	defer func() {
+		rollbackErr := rollback()
+		if stopOnRejection && rollbackErr != nil && !(rollbackMayBeClosed && errors.Is(rollbackErr, pagestore.ErrClosed)) {
+			db.mu.Lock()
+			db.recoveryRequired = true
+			db.mu.Unlock()
+			groupErr = errors.Join(groupErr, ErrRecoveryRequired, rollbackErr)
+		}
+	}()
 	if err != nil {
 		if errors.Is(err, pagestore.ErrWriteLimit) {
 			err = fmt.Errorf("%w: %w", ErrResourceLimit, err)
 		}
 		return results, err
 	}
-	commits := make([]orderedPageCommit, 0, len(callbacks))
-	accepted := make([]int, 0, len(callbacks))
+	commits := make([]orderedPageCommit, 0, len(items))
+	type acceptedItem struct {
+		index    int
+		commitID uint64
+	}
+	accepted := make([]acceptedItem, 0, len(items))
 	var catalog store.PageCatalog
-	for i, callback := range callbacks {
+	reject := func(cause error) error {
+		if !stopOnRejection {
+			return nil
+		}
+		rollbackMayBeClosed = true
+		if rollbackErr := rollback(); rollbackErr != nil {
+			db.mu.Lock()
+			db.recoveryRequired = true
+			db.mu.Unlock()
+			return errors.Join(ErrRecoveryRequired, rollbackErr)
+		}
+		// Keep the item cause in its result. Wrapping it here could conflate an
+		// application error with a physical commit outcome or recovery error.
+		return fmt.Errorf("%w: %v", ErrOrderedUpdateRejected, cause)
+	}
+	handleRejection := func(item OrderedUpdateItem, cause error) error {
+		if item.OnReject == nil {
+			if itemAPI {
+				return reject(fmt.Errorf("apply rejection: %v", cause))
+			}
+			return reject(cause)
+		}
+		child, err := tx.beginOrderedChildOverlay()
+		if err != nil {
+			return err
+		}
+		defer child.reject()
+		err = item.OnReject(child.tx, cause)
+		cancelErr := ctx.Err()
+		db.mu.RLock()
+		fenced := db.recoveryRequired
+		db.mu.RUnlock()
+		if fenced {
+			return errors.Join(ErrRecoveryRequired, cancelErr)
+		}
+		if cancelErr != nil {
+			return cancelErr
+		}
+		if err != nil {
+			return reject(fmt.Errorf("rejection handler callback: %v", err))
+		}
+		if err = child.tx.validateGraphConstraints(ctx); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if orderedDeterministicHandlerError(err) {
+				return reject(fmt.Errorf("rejection handler validation: %v", err))
+			}
+			return fmt.Errorf("rejection handler validation: %w", orderedSafeGroupCause(err))
+		}
+		logical := *child.tx
+		logical.changefeedApplied = false
+		delta, err := logical.preparePageCommit()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			if orderedDeterministicHandlerError(err) {
+				return reject(fmt.Errorf("rejection handler preparation: %v", err))
+			}
+			return fmt.Errorf("rejection handler preparation: %w", orderedSafeGroupCause(err))
+		}
+		if uint64(len(commits)) >= ^uint64(0)-c.baseCommitID {
+			return errors.New("commit id space exhausted")
+		}
+		sp, err := write.BeginSavepoint(savepointLimit)
+		if err != nil {
+			if orderedDeterministicHandlerError(err) {
+				return reject(fmt.Errorf("rejection handler savepoint: %v", err))
+			}
+			return fmt.Errorf("rejection handler savepoint: %w", orderedSafeGroupCause(err))
+		}
+		db.mu.Lock()
+		nextCatalog, err := logical.applyPageCommit(ctx, page, delta, c.baseCommitID+uint64(len(commits))+1)
+		db.mu.Unlock()
+		if err != nil || ctx.Err() != nil {
+			if rollbackErr := sp.Rollback(); rollbackErr != nil {
+				return errors.Join(orderedSafeGroupCause(err), fmt.Errorf("rejection handler savepoint rollback: %w", orderedSafeGroupCause(rollbackErr)))
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if orderedDeterministicHandlerError(err) {
+				return reject(fmt.Errorf("rejection handler application: %v", err))
+			}
+			return fmt.Errorf("rejection handler application: %w", orderedSafeGroupCause(err))
+		}
+		if err = child.accept(ctx); err != nil {
+			if rollbackErr := sp.Rollback(); rollbackErr != nil {
+				return errors.Join(orderedSafeGroupCause(err), fmt.Errorf("rejection handler savepoint rollback: %w", orderedSafeGroupCause(rollbackErr)))
+			}
+			return orderedSafeGroupCause(err)
+		}
+		if err = sp.Commit(); err != nil {
+			return fmt.Errorf("rejection handler savepoint commit: %w", orderedSafeGroupCause(err))
+		}
+		catalog = nextCatalog
+		commits = append(commits, orderedPageCommit{tx: &logical, delta: delta})
+		return nil
+	}
+	for i, item := range items {
+		callback := item.Apply
+		rejectItem := func(cause error) error {
+			err := handleRejection(item, cause)
+			if itemAPI && errors.Is(err, ErrOrderedUpdateRejected) {
+				return fmt.Errorf("ordered item %d: %w", i, err)
+			}
+			return err
+		}
 		if err := ctx.Err(); err != nil {
 			return results, err
 		}
 		if callback == nil {
 			results[i].err = errors.New("nil ordered page callback")
+			if err := rejectItem(results[i].err); err != nil {
+				return results, err
+			}
 			continue
 		}
 		child, err := tx.beginOrderedChildOverlay()
@@ -122,20 +276,24 @@ func (tx *Tx) commitOrderedPages(ctx context.Context, callbacks []func(*Tx) erro
 		results[i].evaluated = true
 		err = callback(child.tx)
 		results[i].err = err
-		if ctx.Err() != nil {
-			child.reject()
-			return results, ctx.Err()
-		}
+		cancelErr := ctx.Err()
 		db.mu.RLock()
 		fenced := db.recoveryRequired
 		db.mu.RUnlock()
 		if fenced {
 			child.reject()
-			return results, errors.Join(ErrRecoveryRequired, err)
+			return results, errors.Join(ErrRecoveryRequired, cancelErr)
+		}
+		if cancelErr != nil {
+			child.reject()
+			return results, cancelErr
 		}
 		if err != nil {
 			child.reject()
 			results[i].err = err
+			if err := rejectItem(err); err != nil {
+				return results, err
+			}
 			continue
 		}
 		err = child.tx.validateGraphConstraints(ctx)
@@ -148,6 +306,9 @@ func (tx *Tx) commitOrderedPages(ctx context.Context, callbacks []func(*Tx) erro
 			child.reject()
 			if errors.Is(err, store.ErrConstraintViolation) || errors.Is(err, ErrResourceLimit) {
 				results[i].err = err
+				if err := rejectItem(err); err != nil {
+					return results, err
+				}
 				continue
 			}
 			return results, err
@@ -164,6 +325,9 @@ func (tx *Tx) commitOrderedPages(ctx context.Context, callbacks []func(*Tx) erro
 			child.reject()
 			if errors.Is(err, ErrResourceLimit) || errors.Is(err, ErrInvalidArgument) || errors.Is(err, store.ErrConstraintViolation) {
 				results[i].err = err
+				if err := rejectItem(err); err != nil {
+					return results, err
+				}
 				continue
 			}
 			return results, err
@@ -177,6 +341,9 @@ func (tx *Tx) commitOrderedPages(ctx context.Context, callbacks []func(*Tx) erro
 			child.reject()
 			if errors.Is(err, pagestore.ErrSavepointLimit) || errors.Is(err, pagestore.ErrWriteLimit) {
 				results[i].err = fmt.Errorf("%w: %w", ErrResourceLimit, err)
+				if err := rejectItem(results[i].err); err != nil {
+					return results, err
+				}
 				continue
 			}
 			return results, err
@@ -199,6 +366,9 @@ func (tx *Tx) commitOrderedPages(ctx context.Context, callbacks []func(*Tx) erro
 			}
 			if errors.Is(err, ErrResourceLimit) || errors.Is(err, ErrInvalidArgument) || errors.Is(err, store.ErrConstraintViolation) {
 				results[i].err = err
+				if err := rejectItem(err); err != nil {
+					return results, err
+				}
 				continue
 			}
 			return results, err
@@ -213,7 +383,7 @@ func (tx *Tx) commitOrderedPages(ctx context.Context, callbacks []func(*Tx) erro
 		}
 		catalog = nextCatalog
 		commits = append(commits, orderedPageCommit{tx: &logical, delta: delta})
-		accepted = append(accepted, i)
+		accepted = append(accepted, acceptedItem{index: i, commitID: c.baseCommitID + uint64(len(commits))})
 	}
 	if err := ctx.Err(); err != nil {
 		return results, err
@@ -243,15 +413,66 @@ func (tx *Tx) commitOrderedPages(ctx context.Context, callbacks []func(*Tx) erro
 	if db.commitID != c.baseCommitID {
 		return results, ErrWriteConflict
 	}
+	rollbackMayBeClosed = true
 	if err := tx.publishPageCommitLocked(ctx, write, catalog, commits); err != nil {
 		return results, err
 	}
-	for position, i := range accepted {
-		results[i].state = orderedPageCommitted
-		results[i].commitID = c.baseCommitID + uint64(position) + 1
+	for _, item := range accepted {
+		results[item.index].state = orderedPageCommitted
+		results[item.index].commitID = item.commitID
 	}
 	settleOrderedPageRejections(results)
 	return results, nil
+}
+
+func orderedItemFatalError(err error) error {
+	if fatal := orderedIOOrCancelError(err); fatal != nil {
+		return fatal
+	}
+	if errors.Is(err, ErrRecoveryRequired) || errors.Is(err, ErrCommitOutcomeUnknown) {
+		return orderedSafeGroupCause(err)
+	}
+	return nil
+}
+
+func orderedIOOrCancelError(err error) error {
+	if errors.Is(err, context.Canceled) {
+		return orderedSafeGroupCause(err)
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return orderedSafeGroupCause(err)
+	}
+	var pathErr *os.PathError
+	var systemErr syscall.Errno
+	if errors.As(err, &pathErr) || errors.As(err, &systemErr) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.ErrClosedPipe) || errors.Is(err, io.ErrShortWrite) || errors.Is(err, io.ErrNoProgress) || errors.Is(err, pagestore.ErrClosed) {
+		return orderedSafeGroupCause(err)
+	}
+	return nil
+}
+
+func orderedDeterministicHandlerError(err error) bool {
+	if orderedItemFatalError(err) != nil {
+		return false
+	}
+	return errors.Is(err, ErrResourceLimit) || errors.Is(err, ErrInvalidArgument) ||
+		errors.Is(err, store.ErrConstraintViolation) || errors.Is(err, pagestore.ErrSavepointLimit) || errors.Is(err, pagestore.ErrWriteLimit)
+}
+
+// orderedSafeError hides only the reserved abort sentinel from errors.Is.
+// The original error remains in the item result when it came from Apply.
+type orderedSafeError struct{ cause error }
+
+func (err orderedSafeError) Error() string { return err.cause.Error() }
+func (err orderedSafeError) Is(target error) bool {
+	return target != ErrOrderedUpdateRejected && errors.Is(err.cause, target)
+}
+func (err orderedSafeError) As(target any) bool { return errors.As(err.cause, target) }
+
+func orderedSafeGroupCause(err error) error {
+	if errors.Is(err, ErrOrderedUpdateRejected) {
+		return orderedSafeError{cause: err}
+	}
+	return err
 }
 
 func settleOrderedPageRejections(results []orderedPageResult) {
