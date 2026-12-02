@@ -15,7 +15,7 @@ import (
 	"testing"
 )
 
-const auditedCypherParserDigest = "a2b336d0797e0c63a936d34b1d8d6f8fbd27113cf6a6ff3a15a89b8708368ba3"
+const auditedCypherParserDigest = "a1d8f9001296f072f5ea6e90a0b6bf556c95bc2ebf9fc0769acfd461dac52766"
 
 func TestSupportedCypherGrammarContract(t *testing.T) {
 	grammar, err := os.ReadFile(filepath.Join("testdata", "query_grammar.ebnf"))
@@ -258,6 +258,18 @@ func TestQueryGrammarMatrix(t *testing.T) {
 		"order by binding id":                  `MATCH (n) RETURN id(n) ORDER BY id(n) DESC`,
 		"order by multiple expressions":        `MATCH (n) RETURN id(n), n.name ORDER BY n.name ASC, id(n) DESC LIMIT 2`,
 		"order by return alias":                `MATCH (n) RETURN n.name AS name ORDER BY name`,
+		"order by computed projection":         `MATCH (n:Person) RETURN toLower(n.name) AS lowered ORDER BY lowered`,
+		"order by expression":                  `MATCH (n:Person) RETURN n.name ORDER BY size(n.tags) DESC`,
+		"where generalized lhs":                `MATCH (n:Person) WHERE toLower(n.name) CONTAINS "a" AND coalesce(n.role, "x") IN ["x"] AND n IS NOT NULL RETURN n`,
+		"case expression":                      `MATCH (n) RETURN CASE WHEN n.age >= 18 THEN "adult" ELSE "minor" END AS tier`,
+		"indexing and slicing":                 `MATCH (n) RETURN n.tags[0] AS first, n.tags[1..3] AS mid, n[$k] AS dyn`,
+		"extended builtin functions":           `MATCH (n) RETURN keys(n) AS k, lTrim(n.name) AS lt, rTrim(n.name) AS rt, left(n.name, 2) AS lf, right(n.name, 2) AS rg, reverse(n.tags) AS rv, toBoolean(n.flag) AS tb, ceil(n.score) AS c, floor(n.score) AS f, round(n.score) AS rnd, sign(n.score) AS sg, sqrt(n.score) AS sq, log(n.score) AS lg, log10(n.score) AS l10, exp(n.score) AS ex`,
+		"path binding and functions":           `MATCH p = (a:Person)-[:KNOWS*1..2]->(b:Person) WHERE length(p) >= 1 RETURN p, nodes(p) AS ns, relationships(p) AS rs`,
+		"edge start and end nodes":             `MATCH ()-[r:KNOWS]->() RETURN startNode(r) AS s, endNode(r) AS e`,
+		"list comprehension":                   `MATCH (n) RETURN [x IN n.tags WHERE x <> "old" | toUpper(x)] AS tags`,
+		"list predicates":                      `MATCH (n) WHERE any(x IN n.tags WHERE x = "go") AND all(x IN n.scores WHERE x > 0) AND none(x IN n.tags WHERE x = "bad") AND single(x IN n.tags WHERE x = "go") RETURN n`,
+		"map projection":                       `MATCH (n) RETURN n { .name, tagCount: size(n.tags), .* } AS info`,
+		"regex match":                          `MATCH (n) WHERE n.name =~ "Al.*" RETURN n`,
 		"order by binding":                     `MATCH (n) RETURN n ORDER BY n`,
 		"limit zero":                           `MATCH (n) RETURN n.name LIMIT 0`,
 		"parameterized limit":                  `MATCH (n) RETURN n.name LIMIT $limit`,
@@ -360,7 +372,6 @@ func TestQueryGrammarMatrix(t *testing.T) {
 		"unknown function":                           `MATCH (n:Person) RETURN nope(n.name) AS value`,
 		"function arity too few":                     `MATCH (n:Person) RETURN toLower() AS lowered`,
 		"function arity too many":                    `MATCH (n:Person) RETURN size(n.name, n.name) AS width`,
-		"order by computed projection":               `MATCH (n:Person) RETURN toLower(n.name) AS lowered ORDER BY lowered`,
 		"empty expression":                           `MATCH (n) SET n.name =`,
 		"compact comparison":                         `MATCH (n) WHERE n.age=1 RETURN n`,
 		"where cannot reference later match binding": `MATCH (a) WHERE b.x = 1 MATCH (b) RETURN a`,

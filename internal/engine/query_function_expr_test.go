@@ -94,7 +94,6 @@ func TestFunctionExpressionRejections(t *testing.T) {
 		{`MATCH (n:Person) RETURN nope(n.name) AS v`, "unknown function"},
 		{`MATCH (n:Person) RETURN toLower() AS v`, "toLower expects 1 argument, got 0"},
 		{`MATCH (n:Person) RETURN size(n.name, n.name) AS v`, "size expects 1 argument, got 2"},
-		{`MATCH (n:Person) RETURN toLower(n.name) AS v ORDER BY v`, "ORDER BY on a computed projection"},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.query, func(t *testing.T) {

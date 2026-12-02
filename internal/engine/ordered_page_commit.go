@@ -99,6 +99,9 @@ func (tx *Tx) commitOrderedPageItems(ctx context.Context, items []OrderedUpdateI
 		db.mu.Unlock()
 		return results, ErrWriteConflict
 	}
+	startNextNodeID, startNextEdgeID := db.nextNodeID, db.nextEdgeID
+	startReservedNodeID, startReservedEdgeID := db.reservedNodeID, db.reservedEdgeID
+	committed := false
 	write, err := db.pages.Begin(true)
 	if err != nil {
 		db.mu.Unlock()
@@ -130,6 +133,26 @@ func (tx *Tx) commitOrderedPageItems(ctx context.Context, items []OrderedUpdateI
 	rollbackMayBeClosed := false
 	defer func() {
 		rollbackErr := rollback()
+		if !committed {
+			db.mu.Lock()
+			fenced := db.recoveryRequired
+			db.nextNodeID = startNextNodeID
+			db.nextEdgeID = startNextEdgeID
+			restoreReservation := !fenced && (db.reservedNodeID != startReservedNodeID || db.reservedEdgeID != startReservedEdgeID)
+			if restoreReservation {
+				db.reservedNodeID = startReservedNodeID
+				db.reservedEdgeID = startReservedEdgeID
+			}
+			db.mu.Unlock()
+			if restoreReservation {
+				if reserveErr := db.reserveIDsToDisk(db.graph.DatabaseID, startReservedNodeID, startReservedEdgeID); reserveErr != nil {
+					db.mu.Lock()
+					db.recoveryRequired = true
+					db.mu.Unlock()
+					groupErr = errors.Join(groupErr, ErrRecoveryRequired, reserveErr)
+				}
+			}
+		}
 		if stopOnRejection && rollbackErr != nil && !(rollbackMayBeClosed && errors.Is(rollbackErr, pagestore.ErrClosed)) {
 			db.mu.Lock()
 			db.recoveryRequired = true
@@ -417,6 +440,7 @@ func (tx *Tx) commitOrderedPageItems(ctx context.Context, items []OrderedUpdateI
 	if err := tx.publishPageCommitLocked(ctx, write, catalog, commits); err != nil {
 		return results, err
 	}
+	committed = true
 	for _, item := range accepted {
 		results[item.index].state = orderedPageCommitted
 		results[item.index].commitID = item.commitID

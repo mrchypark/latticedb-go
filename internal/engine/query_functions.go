@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 	"math"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode"
@@ -496,8 +497,342 @@ func (expr callExpr) eval(row queryRow, params map[string]any, budget *queryBudg
 		default:
 			return nil, expr.typeError("an integer or float", args[0])
 		}
+
+	case "keys":
+		args, err := expr.evalArgs(1, 1, row, params, budget)
+		if err != nil {
+			return nil, err
+		}
+		if args[0] == nil {
+			return nil, nil
+		}
+		var propsMap map[string]any
+		if node, ok := nodeBinding(args[0]); ok {
+			if err := reserveExpression(budget, queryStoredPropertyBytes(node.Properties)); err != nil {
+				return nil, err
+			}
+			propsMap = node.Properties.CloneMap()
+		} else if edge, ok := edgeBinding(args[0]); ok {
+			if err := reserveExpression(budget, queryStoredPropertyBytes(edge.Properties)); err != nil {
+				return nil, err
+			}
+			propsMap = edge.Properties.CloneMap()
+		} else if bv, ok := args[0].(boundValue); ok && bv.HasValue {
+			if bv.Value == nil {
+				return nil, nil
+			}
+			m, ok := bv.Value.(map[string]any)
+			if !ok {
+				return nil, expr.typeError("a node, relationship, or map", bv.Value)
+			}
+			propsMap = m
+		} else if m, ok := args[0].(map[string]any); ok {
+			propsMap = m
+		} else {
+			return nil, expr.typeError("a node, relationship, or map", args[0])
+		}
+		rawKeys := make([]string, 0, len(propsMap))
+		for k := range propsMap {
+			rawKeys = append(rawKeys, k)
+		}
+		sort.Strings(rawKeys)
+		out := make([]any, len(rawKeys))
+		for i, k := range rawKeys {
+			out[i] = k
+		}
+		if err := reserveExpression(budget, queryValueBytes(out)); err != nil {
+			return nil, err
+		}
+		return out, nil
+
+	case "lTrim", "rTrim":
+		args, err := expr.evalArgs(1, 1, row, params, budget)
+		if err != nil {
+			return nil, err
+		}
+		if args[0] == nil {
+			return nil, nil
+		}
+		text, ok := args[0].(string)
+		if !ok {
+			return nil, expr.typeError("a string", args[0])
+		}
+		if budget != nil {
+			if err := budget.check(uint64((len(text)+63)/64), 0); err != nil {
+				return nil, err
+			}
+		}
+		var trimmed string
+		if expr.Name == "lTrim" {
+			trimmed = strings.TrimLeft(text, " \t\n\r")
+		} else {
+			trimmed = strings.TrimRight(text, " \t\n\r")
+		}
+		if err := reserveExpression(budget, uint64(len(trimmed))); err != nil {
+			return nil, err
+		}
+		return trimmed, nil
+
+	case "left", "right":
+		args, err := expr.evalArgs(2, 2, row, params, budget)
+		if err != nil {
+			return nil, err
+		}
+		if args[0] == nil || args[1] == nil {
+			return nil, nil
+		}
+		text, ok := args[0].(string)
+		if !ok {
+			return nil, expr.typeError("a string", args[0])
+		}
+		length, ok := queryInt(args[1])
+		if !ok {
+			return nil, expr.typeError("an integer length", args[1])
+		}
+		if length < 0 {
+			return nil, fmt.Errorf("%s() length must be non-negative", expr.Name)
+		}
+		if int(length) > len(text) {
+			length = int64(len(text))
+		}
+		var out string
+		if expr.Name == "left" {
+			out = text[:length]
+		} else {
+			out = text[len(text)-int(length):]
+		}
+		if err := reserveExpression(budget, uint64(len(out))); err != nil {
+			return nil, err
+		}
+		return out, nil
+
+	case "reverse":
+		args, err := expr.evalArgs(1, 1, row, params, budget)
+		if err != nil {
+			return nil, err
+		}
+		if args[0] == nil {
+			return nil, nil
+		}
+		switch target := args[0].(type) {
+		case string:
+			if budget != nil {
+				if err := budget.check(uint64((len(target)+63)/64), len(target)); err != nil {
+					return nil, err
+				}
+			}
+			runes := []rune(target)
+			for i, j := 0, len(runes)-1; i < j; i, j = i+1, j-1 {
+				runes[i], runes[j] = runes[j], runes[i]
+			}
+			return string(runes), nil
+		case []any:
+			out := make([]any, len(target))
+			for i := range target {
+				out[i] = store.CloneValue(target[len(target)-1-i])
+			}
+			if err := reserveExpression(budget, queryValueBytes(out)); err != nil {
+				return nil, err
+			}
+			return out, nil
+		default:
+			return nil, expr.typeError("a string or list", args[0])
+		}
+
+	case "toBoolean":
+		args, err := expr.evalArgs(1, 1, row, params, budget)
+		if err != nil {
+			return nil, err
+		}
+		switch value := args[0].(type) {
+		case nil:
+			return nil, nil
+		case bool:
+			return value, nil
+		case string:
+			trimmed := strings.TrimSpace(value)
+			if strings.EqualFold(trimmed, "true") {
+				return true, nil
+			}
+			if strings.EqualFold(trimmed, "false") {
+				return false, nil
+			}
+			return nil, nil
+		default:
+			return nil, expr.typeError("a boolean or string", args[0])
+		}
+
+	case "ceil":
+		return expr.evalFloatMath(math.Ceil, false, row, params, budget)
+	case "floor":
+		return expr.evalFloatMath(math.Floor, false, row, params, budget)
+	case "round":
+		return expr.evalFloatMath(math.Round, false, row, params, budget)
+	case "sqrt":
+		return expr.evalFloatMath(math.Sqrt, true, row, params, budget)
+	case "log":
+		return expr.evalFloatMath(math.Log, true, row, params, budget)
+	case "log10":
+		return expr.evalFloatMath(math.Log10, true, row, params, budget)
+	case "exp":
+		return expr.evalFloatMath(math.Exp, false, row, params, budget)
+
+	case "sign":
+		args, err := expr.evalArgs(1, 1, row, params, budget)
+		if err != nil {
+			return nil, err
+		}
+		if args[0] == nil {
+			return nil, nil
+		}
+		switch value := args[0].(type) {
+		case int64:
+			if value < 0 {
+				return int64(-1), nil
+			}
+			if value > 0 {
+				return int64(1), nil
+			}
+			return int64(0), nil
+		case int:
+			if value < 0 {
+				return int64(-1), nil
+			}
+			if value > 0 {
+				return int64(1), nil
+			}
+			return int64(0), nil
+		case float64:
+			if math.IsNaN(value) {
+				return nil, fmt.Errorf("sign() requires a finite number")
+			}
+			if value < 0 {
+				return int64(-1), nil
+			}
+			if value > 0 {
+				return int64(1), nil
+			}
+			return int64(0), nil
+		default:
+			return nil, expr.typeError("an integer or float", args[0])
+		}
+
+	case "nodes":
+		args, err := expr.evalArgs(1, 1, row, params, budget)
+		if err != nil {
+			return nil, err
+		}
+		if args[0] == nil {
+			return nil, nil
+		}
+		pv, ok := args[0].(pathValue)
+		if !ok {
+			return nil, expr.typeError("a path", args[0])
+		}
+		out := make([]any, len(pv.Nodes))
+		for i, n := range pv.Nodes {
+			out[i] = n
+		}
+		if err := reserveExpression(budget, queryValueBytes(out)); err != nil {
+			return nil, err
+		}
+		return out, nil
+
+	case "relationships":
+		args, err := expr.evalArgs(1, 1, row, params, budget)
+		if err != nil {
+			return nil, err
+		}
+		if args[0] == nil {
+			return nil, nil
+		}
+		pv, ok := args[0].(pathValue)
+		if !ok {
+			return nil, expr.typeError("a path", args[0])
+		}
+		out := make([]any, len(pv.Edges))
+		for i, e := range pv.Edges {
+			out[i] = e
+		}
+		if err := reserveExpression(budget, queryValueBytes(out)); err != nil {
+			return nil, err
+		}
+		return out, nil
+
+	case "length":
+		args, err := expr.evalArgs(1, 1, row, params, budget)
+		if err != nil {
+			return nil, err
+		}
+		if args[0] == nil {
+			return nil, nil
+		}
+		switch v := args[0].(type) {
+		case pathValue:
+			return int64(len(v.Edges)), nil
+		case []any:
+			return int64(len(v)), nil
+		case string:
+			return int64(utf8.RuneCountInString(v)), nil
+		default:
+			return nil, expr.typeError("a path, list, or string", args[0])
+		}
+
+	case "startNode", "endNode":
+		args, err := expr.evalArgs(1, 1, row, params, budget)
+		if err != nil {
+			return nil, err
+		}
+		if args[0] == nil {
+			return nil, nil
+		}
+		edge, ok := edgeBinding(args[0])
+		if !ok {
+			return nil, expr.typeError("a relationship", args[0])
+		}
+		nodeID := edge.SourceID
+		if expr.Name == "endNode" {
+			nodeID = edge.TargetID
+		}
+		if budget == nil || budget.activeTx == nil {
+			return nil, fmt.Errorf("%s() requires active transaction", expr.Name)
+		}
+		node, err := budget.readNode(budget.activeTx.graph, nodeID)
+		if err != nil {
+			return nil, err
+		}
+		if node == nil {
+			return nil, nil
+		}
+		return boundValue{Node: node, Bound: true}, nil
 	}
 	return nil, fmt.Errorf("unknown function %q", expr.Name)
+}
+
+func (expr callExpr) evalFloatMath(fn func(float64) float64, checkFinite bool, row queryRow, params map[string]any, budget *queryBudget) (any, error) {
+	args, err := expr.evalArgs(1, 1, row, params, budget)
+	if err != nil {
+		return nil, err
+	}
+	if args[0] == nil {
+		return nil, nil
+	}
+	var num float64
+	switch value := args[0].(type) {
+	case int64:
+		num = float64(value)
+	case int:
+		num = float64(value)
+	case float64:
+		num = value
+	default:
+		return nil, expr.typeError("an integer or float", args[0])
+	}
+	res := fn(num)
+	if checkFinite && (math.IsNaN(res) || math.IsInf(res, 0)) {
+		return nil, fmt.Errorf("%s() domain error", expr.Name)
+	}
+	return res, nil
 }
 
 // callArities is the accepted argument count for every built-in function. It
@@ -522,8 +857,28 @@ var callArities = map[string][2]int{
 	"toInteger":  {1, 1},
 	"toFloat":    {1, 1},
 	"toString":   {1, 1},
+	"toBoolean":  {1, 1},
 	"abs":        {1, 1},
-	"coalesce":   {0, math.MaxInt},
+	"ceil":       {1, 1},
+	"floor":      {1, 1},
+	"round":      {1, 1},
+	"sign":       {1, 1},
+	"sqrt":       {1, 1},
+	"log":        {1, 1},
+	"log10":      {1, 1},
+	"exp":        {1, 1},
+	"keys":       {1, 1},
+	"lTrim":      {1, 1},
+	"rTrim":      {1, 1},
+	"left":       {2, 2},
+	"right":      {2, 2},
+	"reverse":       {1, 1},
+	"nodes":         {1, 1},
+	"relationships": {1, 1},
+	"length":        {1, 1},
+	"startNode":     {1, 1},
+	"endNode":       {1, 1},
+	"coalesce":      {0, math.MaxInt},
 }
 
 // validateCallExpr rejects unknown functions and wrong argument counts while a

@@ -57,10 +57,11 @@ type matchPattern interface {
 }
 
 type matchWhereScope struct {
-	patterns  []matchPattern
-	clauses   []*whereClause
-	predicate wherePredicate
-	optional  bool
+	patterns     []matchPattern
+	pathBindings []pathBinding
+	clauses      []*whereClause
+	predicate    wherePredicate
+	optional     bool
 }
 
 // queryBudget tracks cumulative work and logical live bytes. Live bytes include
@@ -69,6 +70,7 @@ type matchWhereScope struct {
 type queryBudget struct {
 	ctx          context.Context
 	activeTx     *Tx
+	params       map[string]any
 	existsStages *existsEvalState
 	matchRowSink func(queryRow) error
 	maxRows      uint32
@@ -240,6 +242,7 @@ const (
 	whereStartsWith   whereKind = "starts_with"
 	whereEndsWith     whereKind = "ends_with"
 	whereContains     whereKind = "contains"
+	whereRegex        whereKind = "regex"
 	whereIsNull       whereKind = "is_null"
 	whereIsNotNull    whereKind = "is_not_null"
 	whereVector       whereKind = "vector"
@@ -339,6 +342,7 @@ type projection struct {
 	Var       string
 	Property  string
 	Alias     string
+	Raw       string
 	Expr      valueExpr
 	Aggregate aggregateKind
 	CountAll  bool
@@ -355,6 +359,8 @@ type orderClause struct {
 	Kind     projectionKind
 	Var      string
 	Property string
+	Expr     valueExpr
+	Raw      string
 	Desc     bool
 	Alias    string
 }
@@ -1363,6 +1369,13 @@ func (plan *queryPlan) validateBindings() error {
 			}
 		}
 	}
+	for _, scope := range plan.matchWhereScopes {
+		for _, pb := range scope.pathBindings {
+			if err := bind(pb.Var, bindingValue); err != nil {
+				return err
+			}
+		}
+	}
 	require := func(name string, roles ...bindingRole) error {
 		if inheritedRole, ok := plan.inheritedRoles[name]; ok {
 			for _, allowed := range roles {
@@ -1438,6 +1451,11 @@ func (plan *queryPlan) validateBindings() error {
 						available[name] = struct{}{}
 					}
 				}
+			}
+		}
+		for _, pb := range scope.pathBindings {
+			if pb.Var != "" {
+				available[pb.Var] = struct{}{}
 			}
 		}
 		for _, clause := range scope.clauses {
@@ -1762,8 +1780,81 @@ func valueExprBindings(expr valueExpr) []string {
 		return names
 	case arithmeticExpr:
 		return append(valueExprBindings(expr.Left), valueExprBindings(expr.Right)...)
+	case subscriptExpr:
+		names := valueExprBindings(expr.Target)
+		names = append(names, valueExprBindings(expr.Index)...)
+		names = append(names, valueExprBindings(expr.Start)...)
+		names = append(names, valueExprBindings(expr.End)...)
+		return names
+	case caseExpr:
+		names := valueExprBindings(expr.Subject)
+		for _, branch := range expr.Whens {
+			names = append(names, wherePredicateBindings(branch.Cond)...)
+			names = append(names, valueExprBindings(branch.Val)...)
+			names = append(names, valueExprBindings(branch.Then)...)
+		}
+		names = append(names, valueExprBindings(expr.Else)...)
+		return names
+	case listComprehensionExpr:
+		names := valueExprBindings(expr.ListExpr)
+		for _, n := range wherePredicateBindings(expr.Where) {
+			if n != expr.Var {
+				names = append(names, n)
+			}
+		}
+		for _, n := range valueExprBindings(expr.MapExpr) {
+			if n != expr.Var {
+				names = append(names, n)
+			}
+		}
+		return names
+	case listPredicateExpr:
+		names := valueExprBindings(expr.ListExpr)
+		for _, n := range wherePredicateBindings(expr.Where) {
+			if n != expr.Var {
+				names = append(names, n)
+			}
+		}
+		return names
+	case mapProjectionExpr:
+		names := []string{expr.Var}
+		for _, item := range expr.Items {
+			if !item.AllProps {
+				names = append(names, valueExprBindings(item.Expr)...)
+			}
+		}
+		return names
 	default:
 		panic("unsupported value expression")
+	}
+}
+
+func wherePredicateBindings(pred wherePredicate) []string {
+	switch p := pred.(type) {
+	case nil:
+		return nil
+	case *whereClause:
+		var names []string
+		if p.Var != "" {
+			names = append(names, p.Var)
+		}
+		names = append(names, valueExprBindings(p.LeftExpr)...)
+		names = append(names, valueExprBindings(p.Expr)...)
+		return names
+	case booleanPredicate:
+		var names []string
+		for _, item := range p.Items {
+			names = append(names, wherePredicateBindings(item)...)
+		}
+		return names
+	case notPredicate:
+		return wherePredicateBindings(p.Item)
+	case *existsPredicate:
+		return nil
+	case listPredicateWhere:
+		return valueExprBindings(p.Expr)
+	default:
+		return nil
 	}
 }
 
@@ -1788,7 +1879,7 @@ func parseMatchQueryPartWithPathIndex(query string, optional bool, pathIndex *in
 	}
 	rest := strings.TrimSpace(strings.TrimPrefix(query, prefix))
 	matchText, nextKeyword, tail := splitOnNextClause(rest, " WHERE ", " OPTIONAL MATCH ", " MATCH ", " RETURN ", " SET ", " CREATE ", " MERGE ", " REMOVE ", " DETACH DELETE ", " DELETE ")
-	patterns, err := parseMatchPatternsWithPathIndex(matchText, pathIndex)
+	patterns, pathBindings, err := parseMatchPatternsWithPaths(matchText, pathIndex)
 	if err != nil {
 		return nil, err
 	}
@@ -1822,10 +1913,11 @@ func parseMatchQueryPartWithPathIndex(query string, optional bool, pathIndex *in
 		return nil, fmt.Errorf("unsupported clause after MATCH: %q", nextKeyword)
 	}
 	plan.matchWhereScopes = append(plan.matchWhereScopes, matchWhereScope{
-		patterns:  slices.Clone(patterns),
-		clauses:   slices.Clone(plan.whereClauses),
-		predicate: plan.wherePredicate,
-		optional:  optional,
+		patterns:     slices.Clone(patterns),
+		pathBindings: slices.Clone(pathBindings),
+		clauses:      slices.Clone(plan.whereClauses),
+		predicate:    plan.wherePredicate,
+		optional:     optional,
 	})
 
 	switch nextKeyword {
@@ -2015,17 +2107,16 @@ func parsePlanReturn(plan *queryPlan, text string) error {
 	}
 	plan.returnClause = returnClause
 	plan.orderClauses = resolveOrderAliases(returnClause, orderClauses)
-	if !returnClause.hasAggregates() {
-		for _, order := range plan.orderClauses {
-			if order.Kind == projectionExpr {
-				return errors.New("ORDER BY on a computed projection is not supported")
-			}
-		}
-	}
 	if returnClause.Distinct {
 		for _, order := range plan.orderClauses {
 			if !slices.ContainsFunc(returnClause.Projections, func(projection projection) bool {
-				return projection.Kind == order.Kind && projection.Var == order.Var && projection.Property == order.Property
+				if projection.Kind != order.Kind {
+					return false
+				}
+				if order.Kind == projectionExpr {
+					return (order.Alias != "" && projection.Alias == order.Alias) || (order.Raw != "" && projection.Raw == order.Raw)
+				}
+				return projection.Var == order.Var && projection.Property == order.Property
 			}) {
 				return errors.New("ORDER BY expressions must be projected when RETURN DISTINCT is used")
 			}
@@ -2039,11 +2130,13 @@ func parsePlanReturn(plan *queryPlan, text string) error {
 func (plan *queryPlan) execute(tx *Tx, params map[string]any, budget *queryBudget) (QueryResult, error) {
 	previous := tx.queryBudget
 	budget.activeTx = tx
+	budget.params = params
 	budget.residentSources = tx.graph.PageBase == nil
 	tx.queryBudget = budget
 	defer func() {
 		tx.queryBudget = previous
 		budget.activeTx = nil
+		budget.params = nil
 		budget.existsStages = nil
 		budget.closeSources()
 	}()
@@ -2138,6 +2231,10 @@ func (plan *queryPlan) executeWithInput(tx *Tx, params map[string]any, budget *q
 					match = newPatternQueryIterator(&scopePlan, tx, match, pattern, params, limit, skip, budget, nil)
 					matchRoot.setIterator(match)
 				}
+				if len(scope.pathBindings) != 0 {
+					match = newPathBindingIterator(match, tx, scope.pathBindings, budget)
+					matchRoot.setIterator(match)
+				}
 				match, err = applyWhereQueryStream(match, tx, params, budget, scope.clauses, scope.predicate)
 				matchRoot.setIterator(match)
 				if err != nil {
@@ -2160,6 +2257,10 @@ func (plan *queryPlan) executeWithInput(tx *Tx, params map[string]any, budget *q
 		clauses, predicate := plan.whereClauses, plan.wherePredicate
 		if len(plan.matchWhereScopes) == 1 {
 			clauses, predicate = plan.matchWhereScopes[0].clauses, plan.matchWhereScopes[0].predicate
+			if len(plan.matchWhereScopes[0].pathBindings) != 0 {
+				match = newPathBindingIterator(match, tx, plan.matchWhereScopes[0].pathBindings, budget)
+				matchRoot.setIterator(match)
+			}
 		}
 		match, err = applyWhereQueryStream(match, tx, params, budget, clauses, predicate)
 		matchRoot.setIterator(match)
@@ -2785,6 +2886,52 @@ func missingValueExprParam(expr valueExpr, params map[string]any, budget *queryB
 			missing, err := missingValueExprParam(operand, params, budget)
 			if err != nil || missing {
 				return missing, err
+			}
+		}
+	case callExpr:
+		for _, arg := range expr.Args {
+			missing, err := missingValueExprParam(arg, params, budget)
+			if err != nil || missing {
+				return missing, err
+			}
+		}
+	case subscriptExpr:
+		for _, sub := range []valueExpr{expr.Target, expr.Index, expr.Start, expr.End} {
+			missing, err := missingValueExprParam(sub, params, budget)
+			if err != nil || missing {
+				return missing, err
+			}
+		}
+	case caseExpr:
+		if missing, err := missingValueExprParam(expr.Subject, params, budget); err != nil || missing {
+			return missing, err
+		}
+		for _, branch := range expr.Whens {
+			for _, sub := range []valueExpr{branch.Val, branch.Then} {
+				if missing, err := missingValueExprParam(sub, params, budget); err != nil || missing {
+					return missing, err
+				}
+			}
+		}
+		if missing, err := missingValueExprParam(expr.Else, params, budget); err != nil || missing {
+			return missing, err
+		}
+	case listComprehensionExpr:
+		for _, sub := range []valueExpr{expr.ListExpr, expr.MapExpr} {
+			if missing, err := missingValueExprParam(sub, params, budget); err != nil || missing {
+				return missing, err
+			}
+		}
+	case listPredicateExpr:
+		if missing, err := missingValueExprParam(expr.ListExpr, params, budget); err != nil || missing {
+			return missing, err
+		}
+	case mapProjectionExpr:
+		for _, item := range expr.Items {
+			if !item.AllProps {
+				if missing, err := missingValueExprParam(item.Expr, params, budget); err != nil || missing {
+					return missing, err
+				}
 			}
 		}
 	}
@@ -4092,6 +4239,11 @@ func parseWherePredicate(text string) (wherePredicate, error) {
 	if strings.HasPrefix(text, "EXISTS {") || strings.HasPrefix(text, "EXISTS{") {
 		return parseExistsPredicate(text)
 	}
+	if pred, ok, err := parseListPredicateExpr(text); err != nil {
+		return nil, err
+	} else if ok {
+		return listPredicateWhere{Expr: pred}, nil
+	}
 	return parseWhereClause(text)
 }
 
@@ -4119,7 +4271,7 @@ func flattenWhereConjunction(predicate wherePredicate) ([]*whereClause, bool) {
 
 func wherePredicateClauses(predicate wherePredicate) []*whereClause {
 	switch predicate := predicate.(type) {
-	case nil, *existsPredicate:
+	case nil, *existsPredicate, listPredicateWhere:
 		return nil
 	case *whereClause:
 		return []*whereClause{predicate}
@@ -4141,14 +4293,22 @@ func parseWhereClause(text string) (*whereClause, error) {
 	if prefix, ok := trimTopLevelSuffix(text, " IS NOT NULL"); ok {
 		varName, property, err := parsePropertyAccess(prefix)
 		if err != nil {
-			return nil, err
+			leftExpr, exprErr := parseValueExpr(prefix)
+			if exprErr != nil {
+				return nil, err
+			}
+			return &whereClause{Kind: whereExpression, LeftExpr: leftExpr, Operator: whereIsNotNull}, nil
 		}
 		return &whereClause{Kind: whereIsNotNull, Var: varName, Property: property}, nil
 	}
 	if prefix, ok := trimTopLevelSuffix(text, " IS NULL"); ok {
 		varName, property, err := parsePropertyAccess(prefix)
 		if err != nil {
-			return nil, err
+			leftExpr, exprErr := parseValueExpr(prefix)
+			if exprErr != nil {
+				return nil, err
+			}
+			return &whereClause{Kind: whereExpression, LeftExpr: leftExpr, Operator: whereIsNull}, nil
 		}
 		return &whereClause{Kind: whereIsNull, Var: varName, Property: property}, nil
 	}
@@ -4182,15 +4342,20 @@ func parseWhereClause(text string) (*whereClause, error) {
 		{" ENDS WITH ", whereEndsWith},
 		{" CONTAINS ", whereContains},
 		{" IN ", whereIn},
+		{" =~ ", whereRegex},
 	} {
 		if left, right, ok := splitOperator(text, operator.Token); ok {
-			varName, property, err := parsePropertyAccess(left)
-			if err != nil {
-				return nil, err
-			}
 			expr, err := parseValueExpr(right)
 			if err != nil {
 				return nil, err
+			}
+			varName, property, err := parsePropertyAccess(left)
+			if err != nil {
+				leftExpr, exprErr := parseValueExpr(left)
+				if exprErr != nil {
+					return nil, err
+				}
+				return &whereClause{Kind: whereExpression, LeftExpr: leftExpr, Expr: expr, Operator: operator.Kind}, nil
 			}
 			return &whereClause{Kind: operator.Kind, Var: varName, Property: property, Expr: expr}, nil
 		}
@@ -4575,6 +4740,7 @@ func parseReturnClause(text string) (*returnClause, error) {
 				Kind:          projectionExpr,
 				Expr:          expr,
 				Alias:         alias,
+				Raw:           exprText,
 				ExplicitAlias: explicitAlias,
 			})
 		} else {
@@ -4688,6 +4854,8 @@ func resolveOrderAliases(clause *returnClause, orders []orderClause) []orderClau
 				order.Kind = projection.Kind
 				order.Var = projection.Var
 				order.Property = projection.Property
+				order.Expr = projection.Expr
+				order.Raw = projection.Raw
 				order.Alias = projection.Alias
 				break
 			}
@@ -4727,6 +4895,10 @@ func parseOrderClauses(text string) ([]orderClause, error) {
 		} else if name, err := parseQueryIdentifier(part); err == nil {
 			clause.Kind = projectionValue
 			clause.Var = name
+		} else if expr, err := parseValueExpr(part); err == nil {
+			clause.Kind = projectionExpr
+			clause.Expr = expr
+			clause.Raw = part
 		} else {
 			return nil, fmt.Errorf("invalid ORDER BY expression %q", part)
 		}
@@ -4736,6 +4908,26 @@ func parseOrderClauses(text string) ([]orderClause, error) {
 		return nil, errors.New("ORDER BY expression must be non-empty")
 	}
 	return clauses, nil
+}
+
+func (clause orderClause) eval(row queryRow, budget *queryBudget) (any, error) {
+	if clause.Kind == projectionExpr && clause.Expr != nil {
+		var params map[string]any
+		var initialBytes uint64
+		if budget != nil {
+			params = budget.params
+			initialBytes = uint64(budget.bytes)
+		}
+		value, err := evalQueryExpr(clause.Expr, row, params, budget)
+		if budget != nil {
+			budget.releaseTemporary(uint64(budget.bytes) - initialBytes)
+		}
+		if err != nil {
+			return nil, err
+		}
+		return orderComparable(value), nil
+	}
+	return clause.value(row), nil
 }
 
 func (clause orderClause) value(row queryRow) any {
@@ -5586,6 +5778,73 @@ func scoreQueryFTSTokens(tokens, terms []string, budget *queryBudget) (float32, 
 	return score, nil
 }
 
+func isQueryNull(value any) bool {
+	if value == nil {
+		return true
+	}
+	if bv, ok := value.(boundValue); ok {
+		return bv.Node == nil && bv.Edge == nil && !bv.HasValue
+	}
+	return false
+}
+
+func evalWhereIn(value any, expected any, budget *queryBudget) (predicateTruth, error) {
+	items, ok := expected.([]any)
+	if !ok {
+		return predicateUnknown, fmt.Errorf("IN requires list value, got %T", expected)
+	}
+	if value == nil || expected == nil {
+		return predicateUnknown, nil
+	}
+	unknown := false
+	for _, item := range items {
+		if item == nil {
+			unknown = true
+			continue
+		}
+		match, err := queryValuesEqualWithBudget(value, item, budget)
+		if err != nil {
+			return predicateUnknown, err
+		}
+		if match {
+			return predicateTrue, nil
+		}
+	}
+	if unknown {
+		return predicateUnknown, nil
+	}
+	return predicateFalse, nil
+}
+
+func evalWhereStringOp(kind whereKind, value any, expected any, budget *queryBudget) (predicateTruth, error) {
+	if value == nil || expected == nil {
+		return predicateUnknown, nil
+	}
+	actualText, actualOK := value.(string)
+	expectedText, expectedOK := expected.(string)
+	if !actualOK || !expectedOK {
+		return predicateUnknown, nil
+	}
+	switch kind {
+	case whereStartsWith:
+		if len(actualText) < len(expectedText) {
+			return predicateFalse, nil
+		}
+		comparison, err := compareOrderStringWithBudget(actualText[:len(expectedText)], expectedText, budget)
+		return predicateBool(comparison == 0), err
+	case whereEndsWith:
+		if len(actualText) < len(expectedText) {
+			return predicateFalse, nil
+		}
+		comparison, err := compareOrderStringWithBudget(actualText[len(actualText)-len(expectedText):], expectedText, budget)
+		return predicateBool(comparison == 0), err
+	default:
+		found := expectedText == ""
+		err := visitQueryStringMatches(actualText, expectedText, budget, func(int) (bool, error) { found = true; return false, nil })
+		return predicateBool(found), err
+	}
+}
+
 func (clause *whereClause) eval(row queryRow, params map[string]any, budget *queryBudget) (predicateTruth, error) {
 	initialBytes := budget.bytes
 	defer func() { budget.releaseTemporary(uint64(budget.bytes - initialBytes)) }()
@@ -5594,13 +5853,33 @@ func (clause *whereClause) eval(row queryRow, params map[string]any, budget *que
 		if err != nil {
 			return predicateUnknown, err
 		}
-		right, err := evalQueryExpr(clause.Expr, row, params, budget)
-		if err != nil || left == nil || right == nil {
-			return predicateUnknown, err
-		}
 		operator := clause.Operator
 		if operator == "" {
 			operator = whereEquals
+		}
+		switch operator {
+		case whereIsNull:
+			return predicateBool(isQueryNull(left)), nil
+		case whereIsNotNull:
+			return predicateBool(!isQueryNull(left)), nil
+		}
+		right, err := evalQueryExpr(clause.Expr, row, params, budget)
+		if err != nil {
+			return predicateUnknown, err
+		}
+		if isQueryNull(left) {
+			left = nil
+		}
+		switch operator {
+		case whereIn:
+			return evalWhereIn(left, right, budget)
+		case whereStartsWith, whereEndsWith, whereContains:
+			return evalWhereStringOp(operator, left, right, budget)
+		case whereRegex:
+			return evalWhereRegex(left, right, budget)
+		}
+		if left == nil || right == nil {
+			return predicateUnknown, nil
 		}
 		if operator == whereEquals || operator == whereNotEquals {
 			equal, err := queryValuesEqualWithBudget(left, right, budget)
@@ -5672,56 +5951,19 @@ func (clause *whereClause) eval(row queryRow, params map[string]any, budget *que
 		if err != nil || !exists || value == nil || expected == nil {
 			return predicateUnknown, err
 		}
-		items, ok := expected.([]any)
-		if !ok {
-			return predicateUnknown, fmt.Errorf("IN requires list value, got %T", expected)
-		}
-		unknown := false
-		for _, item := range items {
-			if item == nil {
-				unknown = true
-				continue
-			}
-			match, err := queryValuesEqualWithBudget(value, item, budget)
-			if err != nil {
-				return predicateUnknown, err
-			}
-			if match {
-				return predicateTrue, nil
-			}
-		}
-		if unknown {
-			return predicateUnknown, nil
-		}
-		return predicateFalse, nil
+		return evalWhereIn(value, expected, budget)
 	case whereStartsWith, whereEndsWith, whereContains:
 		expected, err := evalQueryExpr(clause.Expr, row, params, budget)
-		if err != nil || !exists || value == nil || expected == nil {
+		if err != nil || !exists {
 			return predicateUnknown, err
 		}
-		actualText, actualOK := value.(string)
-		expectedText, expectedOK := expected.(string)
-		if !actualOK || !expectedOK {
-			return predicateUnknown, nil
+		return evalWhereStringOp(clause.Kind, value, expected, budget)
+	case whereRegex:
+		expected, err := evalQueryExpr(clause.Expr, row, params, budget)
+		if err != nil || !exists {
+			return predicateUnknown, err
 		}
-		switch clause.Kind {
-		case whereStartsWith:
-			if len(actualText) < len(expectedText) {
-				return predicateFalse, nil
-			}
-			comparison, err := compareOrderStringWithBudget(actualText[:len(expectedText)], expectedText, budget)
-			return predicateBool(comparison == 0), err
-		case whereEndsWith:
-			if len(actualText) < len(expectedText) {
-				return predicateFalse, nil
-			}
-			comparison, err := compareOrderStringWithBudget(actualText[len(actualText)-len(expectedText):], expectedText, budget)
-			return predicateBool(comparison == 0), err
-		default:
-			found := expectedText == ""
-			err := visitQueryStringMatches(actualText, expectedText, budget, func(int) (bool, error) { found = true; return false, nil })
-			return predicateBool(found), err
-		}
+		return evalWhereRegex(value, expected, budget)
 	default:
 		return predicateUnknown, fmt.Errorf("unsupported boolean WHERE kind %q", clause.Kind)
 	}
@@ -6727,6 +6969,19 @@ func publicProjectionValue(value any) any {
 		default:
 			return nil
 		}
+	case pathValue:
+		nodes := make([]any, len(value.Nodes))
+		for i, n := range value.Nodes {
+			nodes[i] = publicProjectionValue(n)
+		}
+		edges := make([]any, len(value.Edges))
+		for i, e := range value.Edges {
+			edges[i] = publicProjectionValue(e)
+		}
+		return map[string]any{
+			"nodes":         nodes,
+			"relationships": edges,
+		}
 	case []any:
 		result := make([]any, len(value))
 		for i, item := range value {
@@ -6843,7 +7098,15 @@ func (clause *returnClause) projectRows(rows []queryRow, plan *queryPlan, params
 	if len(plan.withOrder) != 0 {
 		if err := sortQueryRows(projected, func(left, right queryRow) (int, error) {
 			for _, order := range plan.withOrder {
-				comparison, err := compareOrderValuesWithBudget(order.value(left), order.value(right), budget)
+				leftVal, err := order.eval(left, budget)
+				if err != nil {
+					return 0, err
+				}
+				rightVal, err := order.eval(right, budget)
+				if err != nil {
+					return 0, err
+				}
+				comparison, err := compareOrderValuesWithBudget(leftVal, rightVal, budget)
 				if err != nil {
 					return 0, err
 				}
@@ -7696,6 +7959,15 @@ func queryValueBytes(value any) uint64 {
 		default:
 			return 8
 		}
+	case pathValue:
+		var total uint64
+		for _, n := range value.Nodes {
+			total += queryValueBytes(n)
+		}
+		for _, e := range value.Edges {
+			total += queryValueBytes(e)
+		}
+		return total
 	case Node:
 		return queryPropertyBytes(value.Properties) + uint64(len(value.Labels))*16
 	case Edge:
@@ -7810,7 +8082,17 @@ func parseValueExpr(text string) (valueExpr, error) {
 	if number, ok := parseQueryNumber(text); ok {
 		return literalExpr{Value: number}, nil
 	}
+	if expr, ok, err := parseCaseExpr(text); err != nil {
+		return nil, err
+	} else if ok {
+		return expr, nil
+	}
 	if expr, ok, err := parseArithmeticExpr(text); err != nil {
+		return nil, err
+	} else if ok {
+		return expr, nil
+	}
+	if expr, ok, err := parseSubscriptExpr(text); err != nil {
 		return nil, err
 	} else if ok {
 		return expr, nil
@@ -7835,6 +8117,11 @@ func parseValueExpr(text string) (valueExpr, error) {
 		}
 		return paramExpr{Name: name}, nil
 	case strings.HasPrefix(text, "["):
+		if expr, ok, err := parseListComprehension(text); err != nil {
+			return nil, err
+		} else if ok {
+			return expr, nil
+		}
 		if findMatchingBrace(text, 0, '[', ']') != len(text)-1 {
 			return nil, fmt.Errorf("invalid list expression %q", text)
 		}
@@ -7863,6 +8150,16 @@ func parseValueExpr(text string) (valueExpr, error) {
 		}
 		return literalExpr{Value: unquoted}, nil
 	default:
+		if expr, ok, err := parseListPredicateExpr(text); err != nil {
+			return nil, err
+		} else if ok {
+			return expr, nil
+		}
+		if expr, ok, err := parseMapProjectionExpr(text); err != nil {
+			return nil, err
+		} else if ok {
+			return expr, nil
+		}
 		if call, ok, err := parseCallExpr(text); err != nil {
 			return nil, err
 		} else if ok {

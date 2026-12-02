@@ -210,7 +210,7 @@ func parseArithmeticExpr(text string) (valueExpr, bool, error) {
 }
 
 func hasArithmeticSyntax(text string) bool {
-	if strings.HasPrefix(text, "(") {
+	if strings.HasPrefix(text, "(") && findMatchingBrace(text, 0, '(', ')') == len(text)-1 {
 		return true
 	}
 	var quote byte
@@ -218,6 +218,12 @@ func hasArithmeticSyntax(text string) bool {
 	for index := 0; index < len(text); index++ {
 		if scanQueryString(text, index, &quote) {
 			continue
+		}
+		if depth == 0 && matchKeywordAt(text, index, "CASE") {
+			if endPos := findCaseEnd(text, index); endPos > index {
+				index = endPos - 1
+				continue
+			}
 		}
 		switch text[index] {
 		case '(', '[', '{':
@@ -350,6 +356,12 @@ func (parser *arithmeticParser) atom() (valueExpr, error) {
 			continue
 		}
 		char := parser.text[index]
+		if depth == 0 && matchKeywordAt(parser.text, index, "CASE") {
+			if endPos := findCaseEnd(parser.text, index); endPos > index {
+				parser.pos = endPos
+				continue
+			}
+		}
 		if depth == 0 {
 			if isQuerySpace(char) || char == ')' || strings.ContainsRune("+-*/%^", rune(char)) && !arithmeticExponentSign(parser.text, start, index) {
 				break

@@ -91,6 +91,9 @@ func newOptionalMatchPattern(plan *queryPlan, scope matchWhereScope, params map[
 			add(pattern.Right.Var)
 		}
 	}
+	for _, pb := range scope.pathBindings {
+		add(pb.Var)
+	}
 	return &optionalMatchPattern{
 		plan:     plan,
 		scope:    scope,
@@ -146,6 +149,11 @@ func (pattern *optionalMatchPattern) applyRow(tx *Tx, row queryRow, budget *quer
 		stage.emitted = pattern.produced[index]
 		stages[index] = stage
 		stream = stage
+		root.setIterator(stream)
+	}
+
+	if len(pattern.scope.pathBindings) != 0 {
+		stream = newPathBindingIterator(stream, tx, pattern.scope.pathBindings, budget)
 		root.setIterator(stream)
 	}
 
