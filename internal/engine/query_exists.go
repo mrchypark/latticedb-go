@@ -43,46 +43,50 @@ func (state *existsEvalState) stageRows(predicate *existsPredicate) []int {
 }
 
 func parseExistsPredicate(text string) (*existsPredicate, error) {
+	return parseSubqueryMatch("EXISTS", text)
+}
+
+func parseSubqueryMatch(keyword, text string) (*existsPredicate, error) {
 	text = normalizeQueryText(text)
-	if !strings.HasPrefix(text, "EXISTS") || len(text) > len("EXISTS") && isQueryIdentifierChar(text[len("EXISTS")]) {
-		return nil, fmt.Errorf("invalid EXISTS expression %q", text)
+	if !strings.HasPrefix(text, keyword) || len(text) > len(keyword) && isQueryIdentifierChar(text[len(keyword)]) {
+		return nil, fmt.Errorf("invalid %s expression %q", keyword, text)
 	}
-	rest := strings.TrimSpace(text[len("EXISTS"):])
+	rest := strings.TrimSpace(text[len(keyword):])
 	if rest == "" || rest[0] != '{' {
-		return nil, fmt.Errorf("EXISTS must contain a braced MATCH clause")
+		return nil, fmt.Errorf("%s must contain a braced MATCH clause", keyword)
 	}
 	end := findMatchingBrace(rest, 0, '{', '}')
 	if end < 0 {
-		return nil, errors.New("unterminated EXISTS clause")
+		return nil, fmt.Errorf("unterminated %s clause", keyword)
 	}
 	if strings.TrimSpace(rest[end+1:]) != "" {
-		return nil, fmt.Errorf("unexpected text after EXISTS clause")
+		return nil, fmt.Errorf("unexpected text after %s clause", keyword)
 	}
 	body := strings.TrimSpace(rest[1:end])
 	if !strings.HasPrefix(body, "MATCH ") {
-		return nil, errors.New("EXISTS must contain MATCH as its first clause")
+		return nil, fmt.Errorf("%s must contain MATCH as its first clause", keyword)
 	}
 	matchText := strings.TrimSpace(strings.TrimPrefix(body, "MATCH "))
 	if matchText == "" {
-		return nil, errors.New("EXISTS MATCH pattern must be non-empty")
+		return nil, fmt.Errorf("%s MATCH pattern must be non-empty", keyword)
 	}
 	if containsExistsToken(matchText) {
 		return nil, errors.New("nested EXISTS is not supported")
 	}
 
-	matchPart, keyword, tail := splitOnNextClause(matchText, append([]string{" WHERE "}, existsRejectedClauses...)...)
-	if keyword != "" && keyword != " WHERE " {
-		return nil, fmt.Errorf("unsupported clause %q in EXISTS", keyword)
+	matchPart, nextKw, tail := splitOnNextClause(matchText, append([]string{" WHERE "}, existsRejectedClauses...)...)
+	if nextKw != "" && nextKw != " WHERE " {
+		return nil, fmt.Errorf("unsupported clause %q in %s", nextKw, keyword)
 	}
-	if keyword == " WHERE " {
+	if nextKw == " WHERE " {
 		if strings.TrimSpace(matchPart) == "" {
-			return nil, errors.New("EXISTS MATCH pattern must be non-empty")
+			return nil, fmt.Errorf("%s MATCH pattern must be non-empty", keyword)
 		}
 		if strings.TrimSpace(tail) == "" {
-			return nil, errors.New("EXISTS WHERE expression must be non-empty")
+			return nil, fmt.Errorf("%s WHERE expression must be non-empty", keyword)
 		}
 		if clause := existsRejectedClause(tail); clause != "" {
-			return nil, fmt.Errorf("unsupported clause %q in EXISTS", clause)
+			return nil, fmt.Errorf("unsupported clause %q in %s", clause, keyword)
 		}
 	}
 
@@ -111,9 +115,6 @@ func parseExistsPredicate(text string) (*existsPredicate, error) {
 		case nodePattern:
 			addBinding(pattern.Var)
 		case edgePattern:
-			if pattern.VariableLength {
-				return nil, errors.New("EXISTS does not support variable-length relationships")
-			}
 			addBinding(pattern.Left.Var)
 			addBinding(pattern.EdgeVar)
 			addBinding(pattern.Right.Var)
@@ -121,12 +122,12 @@ func parseExistsPredicate(text string) (*existsPredicate, error) {
 	}
 	for _, clause := range whereClauses {
 		if clause.Kind == whereVector || clause.Kind == whereFTS {
-			return nil, errors.New("EXISTS does not support vector or full-text search")
+			return nil, fmt.Errorf("%s does not support vector or full-text search", keyword)
 		}
 	}
 	for _, clause := range wherePredicateClauses(parsed.wherePredicate) {
 		if clause.Kind == whereVector || clause.Kind == whereFTS {
-			return nil, errors.New("EXISTS does not support vector or full-text search")
+			return nil, fmt.Errorf("%s does not support vector or full-text search", keyword)
 		}
 	}
 	if predicateHasExists(parsed.wherePredicate) {
@@ -376,11 +377,26 @@ func (predicate *existsPredicate) eval(row queryRow, params map[string]any, budg
 var errExistsMatch = errors.New("EXISTS matched")
 
 func (predicate *existsPredicate) evalWithTx(tx *Tx, outer queryRow, params map[string]any, budget *queryBudget, state *existsEvalState) (predicateTruth, error) {
-	if err := budget.check(1, 0); err != nil {
+	matched := false
+	err := predicate.visitMatches(tx, outer, params, budget, state, func() error {
+		matched = true
+		return errExistsMatch
+	})
+	if errors.Is(err, errExistsMatch) || matched {
+		return predicateTrue, nil
+	}
+	if err != nil {
 		return predicateUnknown, err
 	}
+	return predicateFalse, nil
+}
+
+func (predicate *existsPredicate) visitMatches(tx *Tx, outer queryRow, params map[string]any, budget *queryBudget, state *existsEvalState, onMatch func() error) error {
+	if err := budget.check(1, 0); err != nil {
+		return err
+	}
 	if err := budget.chargeRows(1); err != nil {
-		return predicateUnknown, err
+		return err
 	}
 	defer budget.releaseRows(1)
 	correlated := predicate.correlatedRow(outer)
@@ -411,7 +427,7 @@ func (predicate *existsPredicate) evalWithTx(tx *Tx, outer queryRow, params map[
 					return nil
 				}
 			}
-			return errExistsMatch
+			return onMatch()
 		}
 		oldSink := budget.matchRowSink
 		defer func() { budget.matchRowSink = oldSink }()
@@ -438,17 +454,70 @@ func (predicate *existsPredicate) evalWithTx(tx *Tx, outer queryRow, params map[
 				return err
 			}
 		}
+		if edge, ok := pattern.(edgePattern); ok && edge.VariableLength {
+			produced, err := edge.applyVariable(tx, row, params, budget)
+			if err != nil {
+				return err
+			}
+			for _, candidate := range produced {
+				if err := budget.matchRowSink(candidate); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
 		_, err := pattern.apply(tx, []queryRow{row}, budget)
 		return err
 	}
-	err := match(0, correlated)
-	if errors.Is(err, errExistsMatch) {
-		return predicateTrue, nil
+	return match(0, correlated)
+}
+
+type countSubqueryExpr struct {
+	Pred *existsPredicate
+}
+
+func parseCountSubqueryExpr(text string) (valueExpr, bool, error) {
+	trimmed := strings.TrimSpace(text)
+	if !strings.HasPrefix(trimmed, "COUNT") || len(trimmed) <= len("COUNT") {
+		return nil, false, nil
 	}
+	if isQueryIdentifierChar(trimmed[len("COUNT")]) {
+		return nil, false, nil
+	}
+	afterCount := strings.TrimSpace(trimmed[len("COUNT"):])
+	if !strings.HasPrefix(afterCount, "{") {
+		return nil, false, nil
+	}
+	end := findMatchingBrace(afterCount, 0, '{', '}')
+	if end < 0 {
+		return nil, true, errors.New("unterminated COUNT clause")
+	}
+	if strings.TrimSpace(afterCount[end+1:]) != "" {
+		return nil, false, nil
+	}
+	pred, err := parseSubqueryMatch("COUNT", trimmed)
 	if err != nil {
-		return predicateUnknown, err
+		return nil, true, err
 	}
-	return predicateFalse, nil
+	return countSubqueryExpr{Pred: pred}, true, nil
+}
+
+func (expr countSubqueryExpr) eval(row queryRow, params map[string]any, budget *queryBudget) (any, error) {
+	if budget == nil || budget.activeTx == nil {
+		return nil, errExistsNeedsTransaction
+	}
+	if budget.existsStages == nil {
+		budget.existsStages = newExistsEvalState()
+	}
+	var count int64
+	err := expr.Pred.visitMatches(budget.activeTx, row, params, budget, budget.existsStages, func() error {
+		count++
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return count, nil
 }
 
 func (predicate *existsPredicate) correlatedRow(outer queryRow) queryRow {
