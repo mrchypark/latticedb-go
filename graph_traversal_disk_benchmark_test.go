@@ -1,7 +1,6 @@
 package latticedb
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -21,7 +20,6 @@ func BenchmarkGraphTraversalLargePropertiesDisk(b *testing.B) {
 }
 
 func benchmarkGraphTraversalDisk(b *testing.B, properties map[string]any, anchoredOnly bool) {
-	measureCPU := os.Getenv("LATTICEDB_GRAPH_CPU") == "1"
 	const nodes = 10000
 	path := filepath.Join(b.TempDir(), "graph.ltdb")
 	db, err := Open(path, OpenOptions{Create: true})
@@ -63,14 +61,15 @@ func benchmarkGraphTraversalDisk(b *testing.B, properties map[string]any, anchor
 	for _, tc := range []struct {
 		name, query  string
 		rows         int
+		edges        uint64
 		minID, maxID int64
 	}{
-		{"one_hop", `MATCH (a)-[:NEXT]->(b) RETURN id(b) AS id`, nodes - 1, 2, nodes},
-		{"two_hop", `MATCH (a)-[:NEXT]->(b)-[:NEXT]->(c) RETURN id(c) AS id`, nodes - 2, 3, nodes},
-		{"anchored_one_hop", `MATCH (a)-[:NEXT]->(b) WHERE id(a) = 5000 RETURN id(b) AS id`, 1, 5001, 5001},
-		{"anchored_two_hop", `MATCH (a)-[:NEXT]->(b)-[:NEXT]->(c) WHERE id(a) = 5000 RETURN id(c) AS id`, 1, 5002, 5002},
-		{"anchored_one_hop_ordered", `MATCH (a)-[:NEXT]->(b) WHERE id(a) = 5000 RETURN id(b) AS id ORDER BY id(a), id(b)`, 1, 5001, 5001},
-		{"anchored_two_hop_ordered", `MATCH (a)-[:NEXT]->(b)-[:NEXT]->(c) WHERE id(a) = 5000 RETURN id(c) AS id ORDER BY id(a), id(b), id(c)`, 1, 5002, 5002},
+		{"one_hop", `MATCH (a)-[:NEXT]->(b) RETURN id(b) AS id`, nodes - 1, nodes - 1, 2, nodes},
+		{"two_hop", `MATCH (a)-[:NEXT]->(b)-[:NEXT]->(c) RETURN id(c) AS id`, nodes - 2, 2*nodes - 3, 3, nodes},
+		{"anchored_one_hop", `MATCH (a)-[:NEXT]->(b) WHERE id(a) = 5000 RETURN id(b) AS id`, 1, 1, 5001, 5001},
+		{"anchored_two_hop", `MATCH (a)-[:NEXT]->(b)-[:NEXT]->(c) WHERE id(a) = 5000 RETURN id(c) AS id`, 1, 2, 5002, 5002},
+		{"anchored_one_hop_ordered", `MATCH (a)-[:NEXT]->(b) WHERE id(a) = 5000 RETURN id(b) AS id ORDER BY id(a), id(b)`, 1, 1, 5001, 5001},
+		{"anchored_two_hop_ordered", `MATCH (a)-[:NEXT]->(b)-[:NEXT]->(c) WHERE id(a) = 5000 RETURN id(c) AS id ORDER BY id(a), id(b), id(c)`, 1, 2, 5002, 5002},
 	} {
 		if anchoredOnly && !strings.HasPrefix(tc.name, "anchored_") {
 			continue
@@ -91,25 +90,22 @@ func benchmarkGraphTraversalDisk(b *testing.B, properties map[string]any, anchor
 				}
 				seen[id] = true
 			}
+			digest := graphBenchmarkDigest(result)
+			rowCount := len(result.Rows)
 			b.ReportAllocs()
 			b.ResetTimer()
-			var cpuStart int64
-			if measureCPU {
-				cpuStart = graphBenchmarkCPUTime()
-			}
+			run := startGraphBenchmarkRun(b)
 			for i := 0; i < b.N; i++ {
+				start := run.begin()
 				result, err := db.Query(tc.query, nil)
 				if err != nil || len(result.Rows) != tc.rows {
 					b.Fatalf("rows=%d err=%v", len(result.Rows), err)
 				}
+				run.end(start)
 			}
-			if measureCPU {
-				cpuEnd := graphBenchmarkCPUTime()
-				b.StopTimer()
-				if cpuStart > 0 && cpuEnd >= cpuStart {
-					b.ReportMetric(float64(cpuEnd-cpuStart)/float64(b.N), "cpu-ns/op")
-				}
-			}
+			run.report(b, b.Elapsed(), uint64(tc.rows), tc.edges)
+			b.ReportMetric(float64(digest&((1<<53)-1)), "answer-digest-53")
+			b.ReportMetric(float64(rowCount), "expected-rows")
 		})
 	}
 }

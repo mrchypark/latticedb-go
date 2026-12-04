@@ -12,8 +12,12 @@ import (
 
 const pageCatalogBucket = "catalog"
 const pageMetadataBucket = "metadata"
-const pageCatalogRecord byte = 3
-const pageCatalogGraphConstraintsRecord byte = 7
+const (
+	legacyPageCatalogRecord                 byte = 3
+	legacyPageCatalogGraphConstraintsRecord byte = 7
+	pageCatalogRecord                       byte = 8
+	pageCatalogGraphConstraintsRecord       byte = 9
+)
 
 type PageCatalog struct {
 	SnapshotBytes                    uint64
@@ -39,7 +43,8 @@ func (graph *PageGraph) Catalog() (PageCatalog, error) {
 		return result, errors.New("invalid page catalog record")
 	}
 	kind := data[1]
-	if kind != pageCatalogRecord && kind != pageCatalogGraphConstraintsRecord {
+	if kind != legacyPageCatalogRecord && kind != legacyPageCatalogGraphConstraintsRecord &&
+		kind != pageCatalogRecord && kind != pageCatalogGraphConstraintsRecord {
 		return result, errors.New("invalid page catalog record")
 	}
 	d, err := decodePageRecord(data, kind, 4096)
@@ -86,7 +91,8 @@ func (graph *PageGraph) Catalog() (PageCatalog, error) {
 	if err != nil {
 		return result, err
 	}
-	if constraints != (kind == pageCatalogGraphConstraintsRecord) {
+	constraintKind := kind == legacyPageCatalogGraphConstraintsRecord || kind == pageCatalogGraphConstraintsRecord
+	if constraints != constraintKind {
 		return result, errors.New("page catalog graph constraint marker mismatch")
 	}
 	result.graphConstraints = constraints

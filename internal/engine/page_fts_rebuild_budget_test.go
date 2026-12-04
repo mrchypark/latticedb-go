@@ -95,10 +95,13 @@ func TestNamedFTSWholeDropBudgetRollsBack(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	db, err = Open(path, OpenOptions{PageStorage: true, DerivedIndexBuildMaxWork: 100, DerivedIndexBuildMaxLogicalBytes: 256})
+	high.Create = false
+	db, err = Open(path, high)
 	if err != nil {
 		t.Fatal(err)
 	}
+	db.derivedIndexBuildMaxWork = 100
+	db.derivedIndexBuildMaxLogicalBytes = 256
 	before := db.commitID
 	if err := db.DropFTSIndex("docs"); !errors.Is(err, ErrResourceLimit) {
 		t.Fatalf("low-budget drop=%v", err)
@@ -113,7 +116,6 @@ func TestNamedFTSWholeDropBudgetRollsBack(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	high.Create = false
 	db, err = Open(path, high)
 	if err != nil {
 		t.Fatal(err)

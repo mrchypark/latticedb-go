@@ -1,11 +1,11 @@
 package store
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"slices"
 
@@ -20,6 +20,36 @@ const (
 	pageLabels    = "labels"
 	pageEdgeTypes = "edge-types"
 )
+
+const pagePostingTypeTagBytes = 8
+
+func pageStringCRC32(value string) uint32 {
+	checksum := ^uint32(0)
+	for index := 0; index < len(value); index++ {
+		checksum = crc32.IEEETable[byte(checksum)^value[index]] ^ checksum>>8
+	}
+	return ^checksum
+}
+
+// PagePostingTypeHash returns the CRC stored in adjacency type tags. It does
+// not allocate, so compiled query patterns can compute it once.
+func PagePostingTypeHash(value string) uint32 { return pageStringCRC32(value) }
+
+func pagePostingTypeValue(kind string, value *[pagePostingTypeTagBytes]byte) {
+	hash := pageStringCRC32(kind)
+	binary.BigEndian.PutUint32(value[:4], hash)
+	binary.BigEndian.PutUint32(value[4:], crc32.ChecksumIEEE(value[:4]))
+}
+
+func pagePostingTypeMatches(value []byte, kindHash uint32) (bool, error) {
+	if len(value) == 0 {
+		return true, nil
+	}
+	if len(value) != pagePostingTypeTagBytes || binary.BigEndian.Uint32(value[4:]) != crc32.ChecksumIEEE(value[:4]) {
+		return false, errors.New("invalid page posting type tag")
+	}
+	return binary.BigEndian.Uint32(value[:4]) == kindHash, nil
+}
 
 // PageGraph is scoped to one storage transaction. It never caches the graph;
 // returned records own their data and scans decode one record at a time.
@@ -75,6 +105,9 @@ func (graph *PageGraph) GetEdge(id uint64) (*EdgeRecord, error) {
 	var edge *EdgeRecord
 	err := visitDecodedPageRecord(graph, context.Background(), pageEdges, id, decodePageEdgeAdmitted, func(record *EdgeRecord, _ *pageReadScope, _ uint64) error {
 		edge = record
+		if record != nil {
+			recordPageEdgeDecoded()
+		}
 		return nil
 	})
 	return edge, err
@@ -126,11 +159,7 @@ func (graph *PageGraph) VisitEdges(ctx context.Context, visit func(*EdgeRecord) 
 	})
 }
 func (graph *PageGraph) visitIDs(ctx context.Context, bucket string, prefix []byte, visit func(uint64) error) error {
-	return graph.Tx.Scan(ctx, bucket, prefix, pagePrefixEnd(prefix), func(key, value []byte) error {
-		if len(key) != len(prefix)+8 {
-			return fmt.Errorf("invalid %s posting key", bucket)
-		}
-		id := binary.BigEndian.Uint64(key[len(prefix):])
+	return graph.Tx.ScanPairIDs(ctx, bucket, prefix, pagePrefixEnd(prefix), func(id uint64) error {
 		if err := ValidateEntityID(id); err != nil {
 			return err
 		}
@@ -148,6 +177,69 @@ func (graph *PageGraph) VisitOutgoing(ctx context.Context, id uint64, visit func
 }
 func (graph *PageGraph) VisitIncoming(ctx context.Context, id uint64, visit func(uint64) error) error {
 	return graph.visitIDs(ctx, pageIncoming, pageID(id), visit)
+}
+func (graph *PageGraph) VisitOutgoingType(ctx context.Context, id uint64, kind string, visit func(uint64) error) error {
+	return graph.VisitOutgoingTypeHash(ctx, id, kind, pageStringCRC32(kind), visit)
+}
+func (graph *PageGraph) VisitIncomingType(ctx context.Context, id uint64, kind string, visit func(uint64) error) error {
+	return graph.VisitIncomingTypeHash(ctx, id, kind, pageStringCRC32(kind), visit)
+}
+func (graph *PageGraph) VisitOutgoingTypeHash(ctx context.Context, id uint64, kind string, kindHash uint32, visit func(uint64) error) error {
+	return graph.visitTypedIDs(ctx, pageOutgoing, id, kind, kindHash, visit)
+}
+func (graph *PageGraph) VisitIncomingTypeHash(ctx context.Context, id uint64, kind string, kindHash uint32, visit func(uint64) error) error {
+	return graph.visitTypedIDs(ctx, pageIncoming, id, kind, kindHash, visit)
+}
+func (graph *PageGraph) visitTypedIDs(ctx context.Context, bucket string, id uint64, kind string, kindHash uint32, visit func(uint64) error) error {
+	prefix := pageID(id)
+	budget := pageReadBudgetFromContext(ctx)
+	var typeKeyScratch []byte
+	var scratchBytes uint64
+	defer func() {
+		if budget != nil && scratchBytes != 0 {
+			budget.ReleasePageRead(scratchBytes)
+		}
+	}()
+	return graph.Tx.ScanPairIDsValue(ctx, bucket, prefix, pagePrefixEnd(prefix), func(id uint64, value []byte) error {
+		if budget != nil {
+			if err := budget.ReservePageRead(1, 0); err != nil {
+				return err
+			}
+		}
+		if err := ValidateEntityID(id); err != nil {
+			return err
+		}
+		matches, err := pagePostingTypeMatches(value, kindHash)
+		if err != nil || !matches {
+			if err != nil {
+				return err
+			}
+			if typeKeyScratch == nil {
+				scratchBytes = uint64(4 + len(kind) + 8)
+				if budget != nil {
+					if err := budget.ReservePageRead(0, scratchBytes); err != nil {
+						scratchBytes = 0
+						return err
+					}
+				}
+				typeKeyScratch = make([]byte, scratchBytes)
+				binary.BigEndian.PutUint32(typeKeyScratch, uint32(len(kind)))
+				copy(typeKeyScratch[4:], kind)
+			}
+			binary.BigEndian.PutUint64(typeKeyScratch[4+len(kind):], id)
+			indexed, err := graph.Tx.Has(pageEdgeTypes, typeKeyScratch)
+			if err != nil {
+				return err
+			}
+			if indexed {
+				return errors.New("typed posting disagrees with edge type index")
+			}
+			recordTypedPosting(false)
+			return nil
+		}
+		recordTypedPosting(true)
+		return visit(id)
+	})
 }
 
 // PutNode and PutEdge update their lookup entries in the same physical
@@ -180,7 +272,7 @@ func (graph *PageGraph) PutNode(node *NodeRecord) error {
 			return err
 		}
 	}
-	if err := graph.Tx.Put(pageNodes, pageID(node.ID), data); err != nil {
+	if err := graph.Tx.PutUint64(pageNodes, node.ID, data); err != nil {
 		return err
 	}
 	if labelsChanged {
@@ -215,22 +307,17 @@ func (graph *PageGraph) PutEdge(edge *EdgeRecord) error {
 	}
 	if old != nil {
 		if old.SourceID != edge.SourceID {
-			if err := graph.Tx.Delete(pageOutgoing, pagePair(old.SourceID, edge.ID)); err != nil {
+			if err := graph.Tx.DeleteUint64Pair(pageOutgoing, old.SourceID, edge.ID); err != nil {
 				return err
 			}
 		}
 		if old.TargetID != edge.TargetID {
-			if err := graph.Tx.Delete(pageIncoming, pagePair(old.TargetID, edge.ID)); err != nil {
+			if err := graph.Tx.DeleteUint64Pair(pageIncoming, old.TargetID, edge.ID); err != nil {
 				return err
 			}
 		}
 		if old.Type != edge.Type {
 			if err := graph.Tx.Delete(pageEdgeTypes, pageStringID(old.Type, edge.ID)); err != nil {
-				return err
-			}
-		}
-		if old.SourceID != edge.SourceID || old.TargetID != edge.TargetID || old.Type != edge.Type {
-			if err := graph.Tx.Delete("edge-order", pageCanonicalEdgeKey(old)); err != nil {
 				return err
 			}
 		}
@@ -243,16 +330,18 @@ func (graph *PageGraph) PutEdge(edge *EdgeRecord) error {
 			return err
 		}
 	}
-	if err := graph.Tx.Put(pageEdges, pageID(edge.ID), data); err != nil {
+	if err := graph.Tx.PutUint64(pageEdges, edge.ID, data); err != nil {
 		return err
 	}
-	if old == nil || old.SourceID != edge.SourceID {
-		if err := graph.Tx.Put(pageOutgoing, pagePair(edge.SourceID, edge.ID), []byte{}); err != nil {
+	var typeTag [pagePostingTypeTagBytes]byte
+	pagePostingTypeValue(edge.Type, &typeTag)
+	if old == nil || old.SourceID != edge.SourceID || old.Type != edge.Type {
+		if err := graph.Tx.PutUint64Pair(pageOutgoing, edge.SourceID, edge.ID, typeTag[:]); err != nil {
 			return err
 		}
 	}
-	if old == nil || old.TargetID != edge.TargetID {
-		if err := graph.Tx.Put(pageIncoming, pagePair(edge.TargetID, edge.ID), []byte{}); err != nil {
+	if old == nil || old.TargetID != edge.TargetID || old.Type != edge.Type {
+		if err := graph.Tx.PutUint64Pair(pageIncoming, edge.TargetID, edge.ID, typeTag[:]); err != nil {
 			return err
 		}
 	}
@@ -261,21 +350,17 @@ func (graph *PageGraph) PutEdge(edge *EdgeRecord) error {
 			return err
 		}
 	}
-	if old == nil || old.SourceID != edge.SourceID || old.TargetID != edge.TargetID || old.Type != edge.Type {
-		if err := graph.Tx.Put("edge-order", pageCanonicalEdgeKey(edge), []byte{}); err != nil {
-			return err
-		}
-	}
 	return nil
 }
 func (graph *PageGraph) removeEdgePostings(edge *EdgeRecord) error {
-	for _, item := range []struct {
-		bucket string
-		key    []byte
-	}{{pageOutgoing, pagePair(edge.SourceID, edge.ID)}, {pageIncoming, pagePair(edge.TargetID, edge.ID)}, {pageEdgeTypes, pageStringID(edge.Type, edge.ID)}, {"edge-order", pageCanonicalEdgeKey(edge)}} {
-		if err := graph.Tx.Delete(item.bucket, item.key); err != nil {
-			return err
-		}
+	if err := graph.Tx.DeleteUint64Pair(pageOutgoing, edge.SourceID, edge.ID); err != nil {
+		return err
+	}
+	if err := graph.Tx.DeleteUint64Pair(pageIncoming, edge.TargetID, edge.ID); err != nil {
+		return err
+	}
+	if err := graph.Tx.Delete(pageEdgeTypes, pageStringID(edge.Type, edge.ID)); err != nil {
+		return err
 	}
 	return nil
 }
@@ -293,7 +378,7 @@ func (graph *PageGraph) DeleteEdge(id uint64) error {
 	if err := graph.changeCount(pageEdges, false); err != nil {
 		return err
 	}
-	return graph.Tx.Delete(pageEdges, pageID(id))
+	return graph.Tx.DeleteUint64(pageEdges, id)
 }
 func (graph *PageGraph) DeleteNode(ctx context.Context, id uint64) error {
 	node, err := graph.GetNode(id)
@@ -346,7 +431,7 @@ func (graph *PageGraph) DeleteNode(ctx context.Context, id uint64) error {
 	if err := graph.changeCount(pageNodes, false); err != nil {
 		return err
 	}
-	return graph.Tx.Delete(pageNodes, pageID(id))
+	return graph.Tx.DeleteUint64(pageNodes, id)
 }
 
 func (graph *PageGraph) count(bucket string) (uint64, error) {
@@ -381,33 +466,38 @@ func (graph *PageGraph) changeCount(bucket string, add bool) error {
 	return graph.Tx.Put("counts", []byte(bucket), pageID(count))
 }
 
-func pageCanonicalEdgeKey(edge *EdgeRecord) []byte {
-	key := pagePair(edge.SourceID, edge.TargetID)
-	for _, value := range []byte(edge.Type) {
-		key = append(key, value)
-		if value == 0 {
-			key = append(key, 1)
-		}
-	}
-	key = append(key, 0, 0)
-	return append(key, pageID(edge.ID)...)
-}
-
-// VisitCanonicalEdges uses the maintained export order instead of retaining
-// decoded relationship payloads for an in-memory sort.
+// VisitCanonicalEdges visits edges in deterministic edge-type index key order.
+// The length prefix groups types by encoded length before their bytes, so this
+// is not the exporter's source/target/type order.
 func (graph *PageGraph) VisitCanonicalEdges(ctx context.Context, visit func(*EdgeRecord) error) error {
-	return graph.Tx.Scan(ctx, "edge-order", nil, nil, func(key, value []byte) error {
-		if len(key) < 26 {
-			return errors.New("invalid canonical edge key")
+	var visited uint64
+	if err := graph.Tx.Scan(ctx, pageEdgeTypes, nil, nil, func(key, _ []byte) error {
+		if len(key) < 13 {
+			return errors.New("invalid edge type index key")
 		}
-		id := binary.BigEndian.Uint64(key[len(key)-8:])
+		typeBytes := binary.BigEndian.Uint32(key)
+		if uint64(typeBytes) != uint64(len(key)-12) {
+			return errors.New("invalid edge type index key")
+		}
+		id := binary.BigEndian.Uint64(key[4+typeBytes:])
 		edge, err := graph.GetEdge(id)
 		if err != nil {
 			return err
 		}
-		if edge == nil || !bytes.Equal(key, pageCanonicalEdgeKey(edge)) {
-			return errors.New("canonical edge index disagrees with record")
+		if edge == nil || edge.Type != string(key[4:4+typeBytes]) {
+			return errors.New("edge type index disagrees with record")
 		}
+		visited++
 		return visit(edge)
-	})
+	}); err != nil {
+		return err
+	}
+	count, err := graph.count(pageEdges)
+	if err != nil {
+		return err
+	}
+	if visited != count {
+		return fmt.Errorf("edge type index has %d entries for %d edges", visited, count)
+	}
+	return nil
 }

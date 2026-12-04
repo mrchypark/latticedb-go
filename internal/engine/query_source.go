@@ -41,8 +41,11 @@ type querySource struct {
 }
 type querySources struct {
 	records         map[any]*querySource
+	free            []*querySource
 	scopes          []*querySourceScope
+	scopeFree       []*querySourceScope
 	roots           map[*querySourceRoot]struct{}
+	rootFree        []*querySourceRoot
 	addedSinceSweep uint64
 	sweepInterval   uint64
 }
@@ -58,7 +61,12 @@ type querySourceRoot struct {
 
 func (b *queryBudget) sources() *querySources {
 	if b.source == nil {
-		b.source = &querySources{records: make(map[any]*querySource), roots: make(map[*querySourceRoot]struct{})}
+		if b.recycledSources != nil {
+			b.source = b.recycledSources
+			b.recycledSources = nil
+		} else {
+			b.source = &querySources{records: make(map[any]*querySource), roots: make(map[*querySourceRoot]struct{})}
+		}
 	}
 	return b.source
 }
@@ -71,8 +79,10 @@ func (b *queryBudget) sourceScope() *querySourceScope {
 	if b.residentSources {
 		return &residentSourceScope
 	}
-	s := &querySourceScope{budget: b}
-	b.sources().scopes = append(b.source.scopes, s)
+	src := b.sources()
+	s := src.acquireScope()
+	s.budget = b
+	src.scopes = append(src.scopes, s)
 	return s
 }
 func (s *querySourceScope) reset() {
@@ -82,8 +92,7 @@ func (s *querySourceScope) reset() {
 	src := s.budget.source
 	for _, key := range s.records {
 		if r := src.records[key]; r != nil && !r.escaped && !r.pinned {
-			r.lease.Release()
-			delete(src.records, key)
+			src.release(key, r)
 		}
 	}
 	clear(s.records)
@@ -97,13 +106,17 @@ func (s *querySourceScope) close() {
 	src := s.budget.source
 	src.scopes[len(src.scopes)-1] = nil
 	src.scopes = src.scopes[:len(src.scopes)-1]
+	s.budget = nil
+	src.scopeFree = append(src.scopeFree, s)
 }
 func (b *queryBudget) ownSource(key any, lease *store.PageReadLease) {
 	if lease == nil {
 		return
 	}
 	src := b.sources()
-	src.records[key] = &querySource{lease: lease}
+	r := src.acquire()
+	r.lease = lease
+	src.records[key] = r
 	src.addedSinceSweep++
 	if len(src.scopes) > 0 {
 		s := src.scopes[len(src.scopes)-1]
@@ -203,16 +216,20 @@ func (b *queryBudget) rowSources(rows []queryRow) *querySourceRoot {
 	if b.residentSources {
 		return nil
 	}
-	r := &querySourceRoot{rows: rows}
-	b.sources().roots[r] = struct{}{}
+	src := b.sources()
+	r := src.acquireRoot()
+	r.rows = rows
+	src.roots[r] = struct{}{}
 	return r
 }
 func (b *queryBudget) iteratorSources(it queryIterator) *querySourceRoot {
 	if b.residentSources {
 		return nil
 	}
-	r := &querySourceRoot{iterator: it}
-	b.sources().roots[r] = struct{}{}
+	src := b.sources()
+	r := src.acquireRoot()
+	r.iterator = it
+	src.roots[r] = struct{}{}
 	return r
 }
 func (r *querySourceRoot) setRows(rows []queryRow) {
@@ -231,6 +248,7 @@ func (r *querySourceRoot) close(b *queryBudget) {
 		r.visit = nil
 		r.rows = nil
 		r.iterator = nil
+		b.source.rootFree = append(b.source.rootFree, r)
 	}
 }
 
@@ -238,8 +256,10 @@ func (b *queryBudget) sourceRoot(visit func(func(any))) func() {
 	if b.residentSources {
 		return noSourceCleanup
 	}
-	root := &querySourceRoot{visit: visit}
-	b.sources().roots[root] = struct{}{}
+	src := b.sources()
+	root := src.acquireRoot()
+	root.visit = visit
+	src.roots[root] = struct{}{}
 	return func() { root.close(b) }
 }
 func (b *queryBudget) sourceRows(rows func() []queryRow) func() {
@@ -326,13 +346,49 @@ func (b *queryBudget) sweepSources() error {
 	} // An interrupted mark must not release live sources.
 	for key, r := range src.records {
 		if !r.mark {
-			r.lease.Release()
-			delete(src.records, key)
+			src.release(key, r)
 		}
 	}
 	src.addedSinceSweep = 0
 	src.sweepInterval = uint64(len(src.records))
 	return nil
+}
+
+func (src *querySources) acquire() *querySource {
+	if n := len(src.free); n != 0 {
+		r := src.free[n-1]
+		src.free[n-1] = nil
+		src.free = src.free[:n-1]
+		return r
+	}
+	return new(querySource)
+}
+
+func (src *querySources) acquireScope() *querySourceScope {
+	if n := len(src.scopeFree); n != 0 {
+		scope := src.scopeFree[n-1]
+		src.scopeFree[n-1] = nil
+		src.scopeFree = src.scopeFree[:n-1]
+		return scope
+	}
+	return new(querySourceScope)
+}
+
+func (src *querySources) acquireRoot() *querySourceRoot {
+	if n := len(src.rootFree); n != 0 {
+		root := src.rootFree[n-1]
+		src.rootFree[n-1] = nil
+		src.rootFree = src.rootFree[:n-1]
+		return root
+	}
+	return new(querySourceRoot)
+}
+
+func (src *querySources) release(key any, r *querySource) {
+	r.lease.Release()
+	delete(src.records, key)
+	*r = querySource{}
+	src.free = append(src.free, r)
 }
 func (b *queryBudget) closeSources() {
 	if b.mutationBytes != 0 {
@@ -343,7 +399,14 @@ func (b *queryBudget) closeSources() {
 		for _, r := range b.source.records {
 			r.lease.Release()
 		}
+		src := b.source
 		b.source = nil
+		if len(src.records)+len(src.free)+len(src.rootFree)+len(src.scopeFree) <= 128 && len(src.roots) == 0 && len(src.scopes) == 0 {
+			clear(src.records)
+			src.addedSinceSweep = 0
+			src.sweepInterval = 0
+			b.recycledSources = src
+		}
 	}
 }
 func (b *queryBudget) visitNodes(g *store.GraphState, visit func(*store.NodeRecord) error) error {

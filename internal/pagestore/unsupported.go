@@ -18,16 +18,31 @@ func (*Tx) GetBounded(string, []byte, uint64) ([]byte, error) { return nil, ErrU
 func (*Tx) ReadBounded(string, []byte, uint64, func([]byte) error) error {
 	return ErrUnsupportedPlatform
 }
+func (*Tx) ReadBoundedU64(string, uint64, uint64, func([]byte) error) error {
+	return ErrUnsupportedPlatform
+}
 func (*Tx) GetBoundedWithCharge(string, []byte, uint64, func(uint64) error) ([]byte, error) {
 	return nil, ErrUnsupportedPlatform
 }
-func (*Tx) Put(string, []byte, []byte) error      { return ErrUnsupportedPlatform }
-func (*Tx) PutOwned(string, []byte, []byte) error { return ErrUnsupportedPlatform }
-func (*Tx) Delete(string, []byte) error           { return ErrUnsupportedPlatform }
+func (*Tx) Put(string, []byte, []byte) error       { return ErrUnsupportedPlatform }
+func (*Tx) PutOwned(string, []byte, []byte) error  { return ErrUnsupportedPlatform }
+func (*Tx) Delete(string, []byte) error            { return ErrUnsupportedPlatform }
+func (*Tx) PutUint64(string, uint64, []byte) error { return ErrUnsupportedPlatform }
+func (*Tx) DeleteUint64(string, uint64) error      { return ErrUnsupportedPlatform }
+func (*Tx) PutUint64Pair(string, uint64, uint64, []byte) error {
+	return ErrUnsupportedPlatform
+}
+func (*Tx) DeleteUint64Pair(string, uint64, uint64) error { return ErrUnsupportedPlatform }
 func (*Tx) Scan(context.Context, string, []byte, []byte, func([]byte, []byte) error) error {
 	return ErrUnsupportedPlatform
 }
 func (*Tx) ScanKeys(context.Context, string, []byte, []byte, func([]byte) error) error {
+	return ErrUnsupportedPlatform
+}
+func (*Tx) ScanPairIDs(context.Context, string, []byte, []byte, func(uint64) error) error {
+	return ErrUnsupportedPlatform
+}
+func (*Tx) ScanPairIDsValue(context.Context, string, []byte, []byte, func(uint64, []byte) error) error {
 	return ErrUnsupportedPlatform
 }
 func (*Tx) Commit() error                             { return ErrUnsupportedPlatform }

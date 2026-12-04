@@ -23,8 +23,12 @@ func (b *recordReadTestBudget) ReservePageRead(work, bytes uint64) error {
 	b.peak = max(b.peak, b.bytes)
 	return nil
 }
+func (b *recordReadTestBudget) ChargePageFTS(work, bytes uint64) error {
+	return b.ReservePageRead(work, bytes)
+}
 func (b *recordReadTestBudget) ReleasePageRead(bytes uint64)   { b.bytes -= bytes }
 func (b *recordReadTestBudget) RemainingPageReadBytes() uint64 { return b.maxBytes - b.bytes }
+func (b *recordReadTestBudget) RemainingPageFTSBytes() uint64  { return b.maxBytes - b.bytes }
 
 func TestPageReadBudgetAdmitsBeforeCanonicalDecode(t *testing.T) {
 	db, err := pagestore.Open(filepath.Join(t.TempDir(), "reads"), pagestore.Options{})

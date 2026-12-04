@@ -1,0 +1,64 @@
+Final verification on 2026-12-05:
+
+go test -count=1 ./...
+PASS
+
+(cd conformance/go && go test -count=1 ./...)
+PASS
+
+go vet ./...
+PASS
+
+go test -race -count=1 ./internal/pagestore ./internal/store
+PASS
+
+go test -race -count=1 ./internal/engine -run 'Test(PageSnapshotGrowthBackpressureReleasesWriter|PageCommit|FTSNamespaceInvalidationUsesOpenBudget|StaleFTSCleanupAndPreparationShareOpenBudget|PageGraph|.*Crash.*|.*Recovery.*)'
+PASS
+
+python3 scripts/test_compare_graph_benchmarks.py
+PASS
+
+git diff --check
+PASS
+
+GOOS=windows GOARCH=amd64 go test -c ./internal/pagestore
+PASS
+
+GOOS=linux GOARCH=amd64 go test -c ./internal/pagestore
+PASS
+
+GOOS=windows GOARCH=amd64 go test -c ./internal/store
+PASS
+
+GOOS=js GOARCH=wasm go test -c
+PASS
+
+GOOS=wasip1 GOARCH=wasm go test -c
+PASS
+
+GOOS=plan9 GOARCH=amd64 go test -c
+PASS
+
+GOOS=js GOARCH=wasm go test -c ./internal/pagestore
+PASS
+
+GOOS=wasip1 GOARCH=wasm go test -c ./internal/pagestore
+PASS
+
+GOOS=plan9 GOARCH=amd64 go test -c ./internal/pagestore
+PASS
+
+Two-version compatibility check:
+- A database created by this candidate is rejected by v0.16.1 with
+  "invalid page catalog record" instead of silently exporting zero edges.
+- An untouched v0.16.1 database opens and exports its one edge with this
+  candidate.
+
+Final benchmark invariants:
+
+limit-compliance-ratio=1.000
+answer-match-ratio=1.000
+two-hop answer-digest-53=2223367965494796
+two-hop expected-rows=9998
+on-time-ratio=1.000 for all final candidate query rows
+unnecessary-edge-decode-ratio=0.000 for typed low-selectivity fanout

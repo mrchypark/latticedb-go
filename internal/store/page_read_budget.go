@@ -111,7 +111,7 @@ func visitDecodedPageRecord[T any](page *PageGraph, ctx context.Context, bucket 
 	}
 	var record *T
 	var rawBytes uint64
-	err := page.Tx.ReadBounded(bucket, pageID(id), page.recordLimit(), func(data []byte) error {
+	err := page.Tx.ReadBoundedU64(bucket, id, page.recordLimit(), func(data []byte) error {
 		rawBytes = uint64(len(data))
 		if budget != nil {
 			if err := scope.reserve(rawBytes, rawBytes); err != nil {
@@ -239,6 +239,7 @@ func (page *PageGraph) ReadEdgeOwned(ctx context.Context, id uint64) (*EdgeRecor
 	err := visitDecodedPageRecord(page, ctx, pageEdges, id, decode, func(record *EdgeRecord, scope *pageReadScope, rawBytes uint64) error {
 		edge = record
 		if record != nil {
+			recordPageEdgeDecoded()
 			lease = scope.take(rawBytes)
 		}
 		return nil

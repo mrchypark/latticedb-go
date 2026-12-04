@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
+	"io"
 	"slices"
 	"strings"
 
@@ -120,8 +121,18 @@ func pageFTSDocumentKey(index string, id uint64) []byte {
 }
 
 func (page *PageGraph) FTSIndexReady(index string) (bool, error) {
-	data, err := page.Tx.Get(pageFTSReady, pageFTSIndexPrefix(index))
+	return page.FTSIndexReadyContext(context.Background(), index)
+}
+
+func (page *PageGraph) FTSIndexReadyContext(ctx context.Context, index string) (bool, error) {
+	if err := chargeFTSReadKey(ctx, index, 0); err != nil {
+		return false, err
+	}
+	data, err := page.Tx.GetBounded(pageFTSReady, pageFTSIndexPrefix(index), 1)
 	if err != nil {
+		if errors.Is(err, pagestore.ErrValueTooLarge) {
+			return false, errors.New("invalid FTS index readiness marker")
+		}
 		return false, err
 	}
 	if data == nil {
@@ -188,6 +199,38 @@ func (page *PageGraph) InvalidateFTSIndexNamespace(ctx context.Context, prefix s
 		}
 		return page.Tx.Delete(pageFTSReady, key)
 	})
+}
+
+// FTSIndexNamespacePresent reports whether a ready index exists under prefix.
+// Open uses it to avoid a write transaction when no stale configured-property
+// index needs cleanup.
+func (page *PageGraph) FTSIndexNamespacePresent(ctx context.Context, prefix string) (bool, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	present := false
+	budget := FTSMaintenanceBudgetFromContext(ctx)
+	admit := func(size uint64) error {
+		if budget == nil {
+			return nil
+		}
+		return budget.ChargePageFTS(1, saturatingFTSBytes(size, 3))
+	}
+	err := page.Tx.ScanKeysWithCharge(ctx, pageFTSReady, nil, nil, 65537, admit, func(key []byte) error {
+		if len(key) < 2 {
+			return errors.New("invalid FTS index readiness key")
+		}
+		n := int(binary.BigEndian.Uint16(key[:2]))
+		if len(key) != n+2 {
+			return errors.New("invalid FTS index readiness key")
+		}
+		if strings.HasPrefix(string(key[2:]), prefix) {
+			present = true
+			return io.EOF
+		}
+		return nil
+	})
+	return present, err
 }
 
 func (page *PageGraph) FTSIndexStats(index string) (PageFTSStats, error) {

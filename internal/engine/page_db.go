@@ -250,54 +250,72 @@ func openPageDB(ctx context.Context, path string, files store.DatabaseFiles, loc
 			}
 		}
 	} else {
-		if err = read.Rollback(); err != nil {
-			return nil, err
-		}
-		read = nil
-		write, e := pages.Begin(true)
-		if e != nil {
-			return nil, e
-		}
-		page := &store.PageGraph{Tx: write}
-		buildGraph := *graph
-		buildGraph.PageBase = page
 		ftsBudget := &ftsIndexBudget{maxWork: opts.DerivedIndexBuildMaxWork, maxBytes: opts.DerivedIndexBuildMaxLogicalBytes}
 		ftsCtx := store.WithFTSMaintenanceBudget(ctx, ftsBudget)
-		if !graph.PageBase.SearchIndexesCurrent {
-			lifecycleBudget := &directSearchBudget{ctx: ctx, maxWork: opts.VectorIndexBuildMaxWork, maxBytes: opts.VectorIndexBuildMaxLogicalBytes}
-			lifecycleStage := &pageVectorBuildBudget{maxStagedBytes: opts.VectorIndexBuildMaxLogicalBytes}
-			e = invalidatePageVectorIndexesBudget(ctx, page, nil, lifecycleBudget, lifecycleStage)
-			if e == nil {
-				e = page.InvalidateFTSIndexReadiness(ftsCtx)
+		maintenanceRequired := !graph.PageBase.SearchIndexesCurrent || len(ftsProperties) != 0 ||
+			(opts.VectorIndexMode == VectorIndexHNSWSynchronous && graph.VectorDimensions != 0)
+		if !maintenanceRequired {
+			ready, readyErr := pageFTSIndexesReady(ftsCtx, graph.PageBase, graph)
+			if readyErr != nil {
+				return nil, readyErr
+			}
+			maintenanceRequired = !ready
+			if ready {
+				staleConfiguredFTS, scanErr := graph.PageBase.FTSIndexNamespacePresent(ftsCtx, ftsConfiguredPropertyPrefix)
+				if scanErr != nil {
+					return nil, scanErr
+				}
+				maintenanceRequired = staleConfiguredFTS
 			}
 		}
-		if e == nil {
-			e = preparePageFTSIndexes(ftsCtx, page, &buildGraph, opts.DerivedIndexBuildMaxWork, opts.DerivedIndexBuildMaxLogicalBytes)
+		if maintenanceRequired {
+			if err = read.Rollback(); err != nil {
+				return nil, err
+			}
+			read = nil
+			write, e := pages.Begin(true)
+			if e != nil {
+				return nil, e
+			}
+			page := &store.PageGraph{Tx: write}
+			buildGraph := *graph
+			buildGraph.PageBase = page
+			if !graph.PageBase.SearchIndexesCurrent {
+				lifecycleBudget := &directSearchBudget{ctx: ctx, maxWork: opts.VectorIndexBuildMaxWork, maxBytes: opts.VectorIndexBuildMaxLogicalBytes}
+				lifecycleStage := &pageVectorBuildBudget{maxStagedBytes: opts.VectorIndexBuildMaxLogicalBytes}
+				e = invalidatePageVectorIndexesBudget(ctx, page, nil, lifecycleBudget, lifecycleStage)
+				if e == nil {
+					e = page.InvalidateFTSIndexReadiness(ftsCtx)
+				}
+			}
+			if e == nil {
+				e = preparePageFTSIndexes(ftsCtx, page, &buildGraph, opts.DerivedIndexBuildMaxWork, opts.DerivedIndexBuildMaxLogicalBytes)
+			}
+			if e == nil && opts.VectorIndexMode == VectorIndexHNSWSynchronous && graph.VectorDimensions != 0 {
+				e = preparePageVectorIndexes(ctx, page, &buildGraph, opts.VectorIndexBuildMaxWork, opts.VectorIndexBuildMaxLogicalBytes)
+			}
+			if e == nil {
+				e = page.MarkSearchIndexesCurrent(catalog.History)
+			}
+			if e == nil {
+				e = write.Commit()
+			}
+			if e != nil {
+				_ = write.Rollback()
+				return nil, e
+			}
+			read, err = pages.Begin(false)
+			if err != nil {
+				return nil, err
+			}
+			graph, catalog, err = (&store.PageGraph{Tx: read}).LoadGraph(ctx)
+			if err != nil {
+				return nil, err
+			}
+			graph.VectorIndexM = effectiveVectorIndexM(opts.VectorM)
+			graph.VectorNamespaces = emptyVectorNamespaceStates(namespaces)
+			graph.FTSProperties = pageFTSPropertyConfiguration(ftsProperties)
 		}
-		if e == nil && opts.VectorIndexMode == VectorIndexHNSWSynchronous && graph.VectorDimensions != 0 {
-			e = preparePageVectorIndexes(ctx, page, &buildGraph, opts.VectorIndexBuildMaxWork, opts.VectorIndexBuildMaxLogicalBytes)
-		}
-		if e == nil {
-			e = page.MarkSearchIndexesCurrent(catalog.History)
-		}
-		if e == nil {
-			e = write.Commit()
-		}
-		if e != nil {
-			_ = write.Rollback()
-			return nil, e
-		}
-		read, err = pages.Begin(false)
-		if err != nil {
-			return nil, err
-		}
-		graph, catalog, err = (&store.PageGraph{Tx: read}).LoadGraph(ctx)
-		if err != nil {
-			return nil, err
-		}
-		graph.VectorIndexM = effectiveVectorIndexM(opts.VectorM)
-		graph.VectorNamespaces = emptyVectorNamespaceStates(namespaces)
-		graph.FTSProperties = pageFTSPropertyConfiguration(ftsProperties)
 	}
 	db := &DB{
 		path: path, files: files, graph: graph, pages: pages, pathLock: lock, pageTemporary: temporary,
@@ -563,9 +581,9 @@ func (db *DB) checkpointPages(ctx context.Context) error {
 	if db.activeTx.Load() != 0 {
 		return ErrTransactionsActive
 	}
-	if err := db.pages.Sync(); err != nil {
-		return err
-	}
+	// pagestore transactions already flush the complete bbolt commit. A second
+	// file sync here would only repeat that flush and extend the checkpoint stop
+	// without adding a durability boundary.
 	db.checkpointCount++
 	return nil
 }

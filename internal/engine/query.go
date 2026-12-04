@@ -85,6 +85,7 @@ type queryBudget struct {
 	sourceBytes       uint64
 	mutationBytes     uint64
 	source            *querySources
+	recycledSources   *querySources
 	vectorNamespace   *store.VectorNamespace
 	approximateVector bool
 	vectorEfSearch    uint16
@@ -211,6 +212,8 @@ type edgePattern struct {
 	Left           nodePattern
 	EdgeVar        string
 	EdgeType       string
+	edgeTypeHash   uint32
+	edgeTypeHashed bool
 	Properties     map[string]any
 	PropertyExprs  map[string]valueExpr
 	Right          nodePattern
@@ -218,6 +221,13 @@ type edgePattern struct {
 	VariableLength bool
 	MinHops        int
 	MaxHops        int // -1 uses the number of live edges as the relationship-simple bound.
+}
+
+func (pattern edgePattern) typedPostingHash() uint32 {
+	if pattern.edgeTypeHashed {
+		return pattern.edgeTypeHash
+	}
+	return store.PagePostingTypeHash(pattern.EdgeType)
 }
 
 type whereClause struct {
@@ -2446,6 +2456,13 @@ func queryScanContext(budget *queryBudget) context.Context {
 	return budget.sourceContext
 }
 
+func queryTypedScanContext(budget *queryBudget) context.Context {
+	if budget == nil {
+		return context.Background()
+	}
+	return store.WithPageReadBudget(queryScanContext(budget), budget)
+}
+
 func queryScanCharge(budget *queryBudget) func() error {
 	if budget == nil {
 		return nil
@@ -3579,13 +3596,27 @@ func (pattern edgePattern) applyAdjacent(tx *Tx, row queryRow, nodeID uint64, ou
 }
 
 func (pattern edgePattern) applyAdjacentPaged(tx *Tx, row queryRow, nodeID uint64, outgoing, reverse bool, rows []queryRow, budget *queryBudget) ([]queryRow, error) {
+	outputRoot := budget.rowSources(rows)
+	defer outputRoot.close(budget)
+	scope := budget.sourceScope()
+	defer scope.close()
 	visit := func(edgeID uint64) error {
+		scope.reset()
 		var err error
-		rows, err = pattern.applyAdjacentEdge(tx, row, edgeID, reverse, rows, budget)
+		rows, err = pattern.applyAdjacentEdgeWithin(tx, row, edgeID, reverse, rows, budget)
+		outputRoot.setRows(rows)
 		return err
 	}
 	if outgoing {
+		if pattern.EdgeType != "" {
+			err := tx.graph.VisitOutgoingTypeHash(queryTypedScanContext(budget), nodeID, pattern.EdgeType, pattern.typedPostingHash(), visit)
+			return rows, err
+		}
 		err := tx.graph.VisitOutgoing(budget.ctx, nodeID, visit)
+		return rows, err
+	}
+	if pattern.EdgeType != "" {
+		err := tx.graph.VisitIncomingTypeHash(queryTypedScanContext(budget), nodeID, pattern.EdgeType, pattern.typedPostingHash(), visit)
 		return rows, err
 	}
 	err := tx.graph.VisitIncoming(budget.ctx, nodeID, visit)
@@ -3611,6 +3642,10 @@ func (pattern edgePattern) applyAdjacentEdge(tx *Tx, row queryRow, edgeID uint64
 	defer outputRoot.close(budget)
 	scope := budget.sourceScope()
 	defer scope.close()
+	return pattern.applyAdjacentEdgeWithin(tx, row, edgeID, reverse, rows, budget)
+}
+
+func (pattern edgePattern) applyAdjacentEdgeWithin(tx *Tx, row queryRow, edgeID uint64, reverse bool, rows []queryRow, budget *queryBudget) ([]queryRow, error) {
 	if err := budget.check(1, len(rows)); err != nil {
 		return nil, err
 	}
@@ -3700,13 +3735,15 @@ func (pattern edgePattern) applyAllPaged(tx *Tx, rows []queryRow, edgeType strin
 	nextRows := make([]queryRow, 0)
 	outputRoot := budget.rowSources(nextRows)
 	defer outputRoot.close(budget)
+	scope := budget.sourceScope()
+	defer scope.close()
 	if len(rows) == 0 {
 		return nextRows, nil
 	}
 	for _, row := range rows {
 		visit := func(edge *store.EdgeRecord) error {
 			var err error
-			nextRows, err = pattern.applyEdgeRecord(tx, row, edge, nextRows, budget)
+			nextRows, err = pattern.applyEdgeRecordWithin(tx, row, edge, nextRows, budget)
 			outputRoot.setRows(nextRows)
 			return err
 		}
@@ -3715,8 +3752,7 @@ func (pattern edgePattern) applyAllPaged(tx *Tx, rows []queryRow, edgeType strin
 			err = budget.visitEdges(tx.graph, visit)
 		} else {
 			err = tx.graph.VisitEdgeType(budget.ctx, edgeType, func(id uint64) error {
-				scope := budget.sourceScope()
-				defer scope.close()
+				scope.reset()
 				edge, err := budget.readEdge(tx.graph, id)
 				if err != nil || edge == nil {
 					return err
@@ -3736,6 +3772,10 @@ func (pattern edgePattern) applyEdgeRecord(tx *Tx, row queryRow, edge *store.Edg
 	defer outputRoot.close(budget)
 	scope := budget.sourceScope()
 	defer scope.close()
+	return pattern.applyEdgeRecordWithin(tx, row, edge, rows, budget)
+}
+
+func (pattern edgePattern) applyEdgeRecordWithin(tx *Tx, row queryRow, edge *store.EdgeRecord, rows []queryRow, budget *queryBudget) ([]queryRow, error) {
 	if edge == nil {
 		return rows, nil
 	}
@@ -3754,11 +3794,11 @@ func (pattern edgePattern) applyEdgeRecord(tx *Tx, row queryRow, edge *store.Edg
 	if err != nil || !matches {
 		return rows, err
 	}
-	source, err := budget.readNode(tx.graph, edge.SourceID)
+	source, err := readTraversalEndpoint(tx, row, pattern.Left.Var, edge.SourceID, budget)
 	if err != nil {
 		return nil, err
 	}
-	target, err := budget.readNode(tx.graph, edge.TargetID)
+	target, err := readTraversalEndpoint(tx, row, pattern.Right.Var, edge.TargetID, budget)
 	if err != nil {
 		return nil, err
 	}
@@ -3782,10 +3822,16 @@ func (pattern edgePattern) applyIDs(tx *Tx, rows []queryRow, edgeIDs []uint64, b
 	}
 	defer budget.releaseTemporary(bytes)
 	nextRows := make([]queryRow, 0)
+	outputRoot := budget.rowSources(nextRows)
+	defer outputRoot.close(budget)
+	scope := budget.sourceScope()
+	defer scope.close()
 	for _, row := range rows {
 		for _, edgeID := range edgeIDs {
+			scope.reset()
 			var err error
-			nextRows, err = pattern.applyEdgeID(tx, row, edgeID, nextRows, budget)
+			nextRows, err = pattern.applyEdgeIDWithin(tx, row, edgeID, nextRows, budget)
+			outputRoot.setRows(nextRows)
 			if err != nil {
 				return nil, err
 			}
@@ -6551,9 +6597,13 @@ func (pattern edgePattern) applyEdgeID(tx *Tx, row queryRow, id uint64, rows []q
 	defer outputRoot.close(budget)
 	scope := budget.sourceScope()
 	defer scope.close()
+	return pattern.applyEdgeIDWithin(tx, row, id, rows, budget)
+}
+
+func (pattern edgePattern) applyEdgeIDWithin(tx *Tx, row queryRow, id uint64, rows []queryRow, budget *queryBudget) ([]queryRow, error) {
 	edge, err := budget.readEdge(tx.graph, id)
 	if err != nil {
 		return nil, err
 	}
-	return pattern.applyEdgeRecord(tx, row, edge, rows, budget)
+	return pattern.applyEdgeRecordWithin(tx, row, edge, rows, budget)
 }

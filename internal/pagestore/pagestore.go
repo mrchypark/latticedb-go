@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
+	"strconv"
 	"sync"
 	"time"
 
@@ -43,7 +45,8 @@ func Open(path string, opts Options) (*DB, error) {
 	if limit == 0 {
 		limit = defaultSnapshotWriteLimit
 	}
-	bdb, err := bolt.Open(path, 0o600, &bolt.Options{ReadOnly: opts.ReadOnly, Timeout: 100 * time.Millisecond, InitialMmapSize: int(initialMmapSize), PageSize: opts.PageSize})
+	initialMmap := mappedHeadroom(path, opts.ReadOnly)
+	bdb, mapped, err := openBoltWithMmapFallback(path, opts, initialMmap, bolt.Open)
 	if err != nil {
 		return nil, fmt.Errorf("pagestore: open %q: %w", path, err)
 	}
@@ -51,15 +54,63 @@ func Open(path string, opts Options) (*DB, error) {
 		_ = bdb.Close()
 		return nil, fmt.Errorf("%w: existing page size differs from requested size", ErrInvalidOptions)
 	}
+	if !opts.ReadOnly {
+		// InitialMmapSize is address space, not allocated file space. Keep bbolt
+		// from truncating the file to that speculative mapping size.
+		bdb.AllocSize = 0
+	}
 	mapSize, err := mappedCapacity(path)
 	if err != nil {
 		_ = bdb.Close()
 		return nil, fmt.Errorf("pagestore: inspect mmap capacity: %w", err)
 	}
-	if mapSize < initialMmapSize {
-		mapSize = initialMmapSize
+	if mapSize < mapped {
+		mapSize = mapped
 	}
 	return &DB{db: bdb, path: path, readOnly: opts.ReadOnly, limit: limit, mapSize: mapSize, cache: recordCache{limit: opts.CacheBytes}}, nil
+}
+
+type boltOpenFunc func(string, os.FileMode, *bolt.Options) (*bolt.DB, error)
+
+// Extra virtual mapping space is an optimization. Fall back to bbolt's base
+// mapping policy when an address-space limit rejects the speculative reserve.
+func openBoltWithMmapFallback(path string, opts Options, requested int64, open boltOpenFunc) (*bolt.DB, int64, error) {
+	bdb, err := open(path, 0o600, &bolt.Options{ReadOnly: opts.ReadOnly, Timeout: 100 * time.Millisecond, InitialMmapSize: int(requested), PageSize: opts.PageSize})
+	if err == nil || requested <= initialMmapSize {
+		return bdb, requested, err
+	}
+	bdb, baseErr := open(path, 0o600, &bolt.Options{ReadOnly: opts.ReadOnly, Timeout: 100 * time.Millisecond, InitialMmapSize: int(initialMmapSize), PageSize: opts.PageSize})
+	if baseErr != nil {
+		return nil, initialMmapSize, err
+	}
+	return bdb, initialMmapSize, nil
+}
+
+// mappedHeadroom keeps one additional mapping step available on 64-bit Unix.
+// The engine holds a long-lived read transaction, so bbolt cannot remap safely
+// once the conservative snapshot-growth reservation reaches the mapping edge.
+// Windows may expand the physical file to InitialMmapSize, so it keeps the
+// small-buffer behavior from the bbolt platform rules.
+func mappedHeadroom(path string, readOnly bool) int64 {
+	if readOnly || runtime.GOOS == "windows" || strconv.IntSize < 64 {
+		return initialMmapSize
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.Size() <= initialMmapSize {
+		return initialMmapSize
+	}
+	capacity := mmapSizeFor(info.Size())
+	if capacity > int64(^uint64(0)>>1) {
+		return initialMmapSize
+	}
+	// Small stores can cross their power-of-two mapping boundary during the
+	// benchmarked mixed workload. Two spare steps keep the conservative
+	// full-page reservation from rejecting otherwise bounded writes.
+	steps := 1
+	if capacity <= 32<<20 {
+		steps = 2
+	}
+	return capacity << steps
 }
 
 // Begin opens a read snapshot or a writable transaction.
@@ -111,6 +162,7 @@ func (db *DB) Close() error {
 type Tx struct {
 	pairCursor       *bolt.Cursor
 	pairBucket       string
+	readCursors      map[string]*bolt.Cursor
 	mu               sync.Mutex
 	db               *DB
 	tx               *bolt.Tx
@@ -204,11 +256,10 @@ func (tx *Tx) Get(bucket string, key []byte) ([]byte, error) {
 			return value, nil
 		}
 	}
-	b := tx.tx.Bucket([]byte(bucket))
-	if b == nil {
+	value, found := tx.getLocked(bucket, key)
+	if !found {
 		return nil, nil
 	}
-	value := b.Get(key)
 	if !tx.writable && tx.db.cache.limit != 0 {
 		tx.db.cache.put(ck, value)
 	}
@@ -498,7 +549,7 @@ func (tx *Tx) Commit() error {
 		pageSize := int64(tx.db.db.Info().PageSize)
 		growth := tx.baseSize + tx.writeBytes + (2*tx.writeOps+8)*pageSize
 		if growth < tx.baseSize || tx.baseSize > tx.db.mapSize-growth {
-			return ErrSnapshotGrowth
+			return fmt.Errorf("%w: base=%d growth=%d map=%d", ErrSnapshotGrowth, tx.baseSize, growth, tx.db.mapSize)
 		}
 	}
 	if err := tx.tx.Commit(); err != nil {

@@ -1,0 +1,7 @@
+goos: darwin
+goarch: arm64
+pkg: github.com/mrchypark/latticedb-go
+cpu: Apple M3
+BenchmarkGraphGoalDiskFootprint-2   	       1	20569285916 ns/op	       381.3 bytes/edge	       381.3 bytes/node	  84754662 db-file-before-compact-B	  38125798 db-file-compacted-B
+PASS
+ok  	github.com/mrchypark/latticedb-go	21.384s

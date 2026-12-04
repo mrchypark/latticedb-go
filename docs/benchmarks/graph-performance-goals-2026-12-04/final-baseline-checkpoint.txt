@@ -1,0 +1,7 @@
+goos: darwin
+goarch: arm64
+pkg: github.com/mrchypark/latticedb-go
+cpu: Apple M3
+BenchmarkGraphGoalCheckpoint-2   	      20	   5980260 ns/op	   3036667 checkpoint-max-ns	      1409 checkpoint-ops/s	      3334 checkpoint-p50-ns	   3019000 checkpoint-p95-ns	   3019000 checkpoint-p99-ns
+PASS
+ok  	github.com/mrchypark/latticedb-go	2.283s

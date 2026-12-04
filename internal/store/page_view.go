@@ -12,6 +12,15 @@ import (
 // visitOverlay merges a bounded transaction write set with a disk cursor.
 // Only visitor EOF is an early stop; storage errors retain their identity.
 func visitOverlay[V any](ctx context.Context, overlay *PagedMap[V], deleted *PagedMap[bool], base func(func(uint64, V) error) error, visit func(V) error) error {
+	if overlay.Len() == 0 && deleted.Len() == 0 {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if base == nil {
+			return nil
+		}
+		return base(func(_ uint64, value V) error { return visit(value) })
+	}
 	next, stop := iter.Pull2(overlay.Ordered())
 	defer stop()
 	id, value, ok := next()
@@ -473,6 +482,68 @@ func (graph *GraphState) VisitOutgoing(ctx context.Context, nodeID uint64, visit
 	}
 	return visitOverlay(ctx, &selected, &graph.DeletedEdges, base, visit)
 }
+
+func chargeTypedAdjacency(ctx context.Context) error {
+	if budget := pageReadBudgetFromContext(ctx); budget != nil {
+		return budget.ReservePageRead(1, 0)
+	}
+	return nil
+}
+
+func (graph *GraphState) VisitOutgoingType(ctx context.Context, nodeID uint64, kind string, visit func(uint64) error) error {
+	return graph.VisitOutgoingTypeHash(ctx, nodeID, kind, PagePostingTypeHash(kind), visit)
+}
+
+func (graph *GraphState) VisitOutgoingTypeHash(ctx context.Context, nodeID uint64, kind string, kindHash uint32, visit func(uint64) error) error {
+	if graph.PageBase == nil {
+		list := graph.Outgoing.Get(nodeID)
+		for chunk := range list.Chunks() {
+			for _, id := range chunk {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if err := chargeTypedAdjacency(ctx); err != nil {
+					return err
+				}
+				if list.IsRemoved(id) {
+					continue
+				}
+				edge := graph.Edges.Get(id)
+				if edge == nil || edge.Type != kind {
+					continue
+				}
+				if err := visit(id); err != nil {
+					if err == io.EOF {
+						return nil
+					}
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	if graph.Edges.Len() == 0 && graph.DeletedEdges.Len() == 0 {
+		return graph.PageBase.VisitOutgoingTypeHash(ctx, nodeID, kind, kindHash, visit)
+	}
+	var selected PagedMap[uint64]
+	for id, record := range graph.Edges.All() {
+		if err := chargeTypedAdjacency(ctx); err != nil {
+			return err
+		}
+		if record.SourceID == nodeID && record.Type == kind {
+			selected.Set(id, id)
+		}
+	}
+	base := func(fn func(uint64, uint64) error) error {
+		return graph.PageBase.VisitOutgoingTypeHash(ctx, nodeID, kind, kindHash, func(id uint64) error {
+			if record := graph.Edges.Get(id); record != nil && (record.SourceID != nodeID || record.Type != kind) {
+				return nil
+			}
+			return fn(id, id)
+		})
+	}
+	return visitOverlay(ctx, &selected, &graph.DeletedEdges, base, visit)
+}
 func (graph *GraphState) OutgoingCount(nodeID uint64) (uint64, error) {
 	return graph.OutgoingCountContext(context.Background(), nodeID, nil)
 }
@@ -586,6 +657,61 @@ func (graph *GraphState) VisitIncoming(ctx context.Context, nodeID uint64, visit
 				return fn(id, id)
 			})
 		}
+	}
+	return visitOverlay(ctx, &selected, &graph.DeletedEdges, base, visit)
+}
+
+func (graph *GraphState) VisitIncomingType(ctx context.Context, nodeID uint64, kind string, visit func(uint64) error) error {
+	return graph.VisitIncomingTypeHash(ctx, nodeID, kind, PagePostingTypeHash(kind), visit)
+}
+
+func (graph *GraphState) VisitIncomingTypeHash(ctx context.Context, nodeID uint64, kind string, kindHash uint32, visit func(uint64) error) error {
+	if graph.PageBase == nil {
+		list := graph.Incoming.Get(nodeID)
+		for chunk := range list.Chunks() {
+			for _, id := range chunk {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if err := chargeTypedAdjacency(ctx); err != nil {
+					return err
+				}
+				if list.IsRemoved(id) {
+					continue
+				}
+				edge := graph.Edges.Get(id)
+				if edge == nil || edge.Type != kind {
+					continue
+				}
+				if err := visit(id); err != nil {
+					if err == io.EOF {
+						return nil
+					}
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	if graph.Edges.Len() == 0 && graph.DeletedEdges.Len() == 0 {
+		return graph.PageBase.VisitIncomingTypeHash(ctx, nodeID, kind, kindHash, visit)
+	}
+	var selected PagedMap[uint64]
+	for id, record := range graph.Edges.All() {
+		if err := chargeTypedAdjacency(ctx); err != nil {
+			return err
+		}
+		if record.TargetID == nodeID && record.Type == kind {
+			selected.Set(id, id)
+		}
+	}
+	base := func(fn func(uint64, uint64) error) error {
+		return graph.PageBase.VisitIncomingTypeHash(ctx, nodeID, kind, kindHash, func(id uint64) error {
+			if record := graph.Edges.Get(id); record != nil && (record.TargetID != nodeID || record.Type != kind) {
+				return nil
+			}
+			return fn(id, id)
+		})
 	}
 	return visitOverlay(ctx, &selected, &graph.DeletedEdges, base, visit)
 }

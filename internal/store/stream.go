@@ -363,6 +363,16 @@ func (store StreamStore) GetOffset(name, consumer string) (uint64, bool) {
 }
 
 func (store *StreamStore) Publish(name, kind string, payload any) uint64 {
+	return store.publish(name, kind, CloneValue(payload))
+}
+
+// PublishOwned publishes a payload that the caller will not mutate after the
+// call. It avoids cloning freshly-created changefeed maps and nested values.
+func (store *StreamStore) PublishOwned(name, kind string, payload any) uint64 {
+	return store.publish(name, kind, payload)
+}
+
+func (store *StreamStore) publish(name, kind string, payload any) uint64 {
 	newStream := store.next[name] == 0
 	store.cloneStream(name)
 	sequence := store.next[name]
@@ -371,7 +381,7 @@ func (store *StreamStore) Publish(name, kind string, payload any) uint64 {
 	}
 	store.next[name] = sequence + 1
 	log := store.streams[name]
-	record := StreamRecord{Sequence: sequence, Kind: kind, Payload: CloneValue(payload)}
+	record := StreamRecord{Sequence: sequence, Kind: kind, Payload: payload}
 	recordBytes := streamRecordBytes(record)
 	recordSnapshotBytes := streamRecordSnapshotBytes(record)
 	if log.tail == nil || len(log.tail.records) == int(streamChunkSize) {

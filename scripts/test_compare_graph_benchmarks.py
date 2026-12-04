@@ -24,6 +24,14 @@ class ReportTests(unittest.TestCase):
         go, zig = self.inputs()
         self.assertEqual(report(go, zig), report(go.replace(' ns/op', ' ns/op 123456 cpu-ns/op'), zig))
 
+    def test_go_answer_metadata_keeps_wall_and_allocation_metrics(self):
+        go, zig = self.inputs()
+        decorated = go.replace(
+            ' ns/op 100 B/op 5 allocs/op',
+            ' ns/op 6459453358823172 answer-digest-53 43524000 cpu-ns/op 9999 expected-rows 100 B/op 5 allocs/op',
+        )
+        self.assertEqual(report(go, zig), report(decorated, zig))
+
     def test_wrong_rows_and_duplicates_rejected(self):
         go, zig = self.inputs()
         for bad in (zig.replace('rows=9999', 'rows=9998'), zig + '\n' + zig.splitlines()[0]):
