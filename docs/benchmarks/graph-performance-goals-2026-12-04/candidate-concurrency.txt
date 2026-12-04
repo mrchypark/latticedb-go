@@ -1,0 +1,9 @@
+goos: darwin
+goarch: arm64
+pkg: github.com/mrchypark/latticedb-go
+cpu: Apple M3
+BenchmarkGraphGoalConcurrency/clients_1-2         	      50	     23625 ns/op	      5577 alloc-B/op	       122.3 alloc-objects/op	  29320806 anon-resident-B	         1.000 clients	         1.466 cores-used	     34480 cpu-ns/op	     85058 edges/s	    188416 file-resident-B	         0 gc-pause-ns/op	         0 gc/op	    131667 max-ns	         1.000 on-time-ratio	     14250 p50-ns	     24209 p95-ns	    123500 p99-ns	    208016 peak-heap-B	  43810816 process-peak-rss-B	     42529 qps	     42529 rows/s
+BenchmarkGraphGoalConcurrency/clients_8-2         	      50	     46786 ns/op	      5651 alloc-B/op	       123.0 alloc-objects/op	  18058444 anon-resident-B	         8.000 clients	         0.8835 cores-used	     41020 cpu-ns/op	     43078 edges/s	    188416 file-resident-B	         0 gc-pause-ns/op	         0 gc/op	   1281000 max-ns	         1.000 on-time-ratio	     15833 p50-ns	   1189417 p95-ns	   1216916 p99-ns	    213600 peak-heap-B	  43810816 process-peak-rss-B	     21539 qps	     21539 rows/s
+BenchmarkGraphGoalConcurrency/clients_32-2        	      50	     45372 ns/op	      5974 alloc-B/op	       125.0 alloc-objects/op	  18163302 anon-resident-B	        32.00 clients	         1.358 cores-used	     61400 cpu-ns/op	     44222 edges/s	    188416 file-resident-B	         0 gc-pause-ns/op	         0 gc/op	   1671750 max-ns	         1.000 on-time-ratio	    865542 p50-ns	   1579750 p95-ns	   1638000 p99-ns	    441872 peak-heap-B	  43810816 process-peak-rss-B	     22111 qps	     22111 rows/s
+PASS
+ok  	github.com/mrchypark/latticedb-go	15.206s

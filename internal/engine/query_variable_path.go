@@ -166,23 +166,23 @@ func (pattern edgePattern) applyVariable(tx *Tx, row queryRow, params map[string
 				return nil
 			}
 			if reverse {
-				if err := variablePathEdges(tx, state.node, false, false, push, budget); err != nil {
+				if err := variablePathEdges(tx, state.node, false, pattern.EdgeType, false, push, budget); err != nil {
 					budget.releaseTemporary(state.bytes)
 					return err
 				}
 			} else {
-				if err := variablePathEdges(tx, state.node, true, false, push, budget); err != nil {
+				if err := variablePathEdges(tx, state.node, true, pattern.EdgeType, false, push, budget); err != nil {
 					budget.releaseTemporary(state.bytes)
 					return err
 				}
 			}
 			if pattern.Undirected {
 				if reverse {
-					if err := variablePathEdges(tx, state.node, true, true, push, budget); err != nil {
+					if err := variablePathEdges(tx, state.node, true, pattern.EdgeType, true, push, budget); err != nil {
 						budget.releaseTemporary(state.bytes)
 						return err
 					}
-				} else if err := variablePathEdges(tx, state.node, false, true, push, budget); err != nil {
+				} else if err := variablePathEdges(tx, state.node, false, pattern.EdgeType, true, push, budget); err != nil {
 					budget.releaseTemporary(state.bytes)
 					return err
 				}
@@ -306,7 +306,7 @@ func (pattern edgePattern) variableEdgeBinding(tx *Tx, row queryRow, budget *que
 	return ids, bytes, true, nil
 }
 
-func variablePathEdges(tx *Tx, node *store.NodeRecord, outgoing, skipSelf bool, visit func(uint64, *store.NodeRecord) error, budget *queryBudget) error {
+func variablePathEdges(tx *Tx, node *store.NodeRecord, outgoing bool, edgeType string, skipSelf bool, visit func(uint64, *store.NodeRecord) error, budget *queryBudget) error {
 	visitEdge := func(edgeID uint64) error {
 		scope := budget.sourceScope()
 		defer scope.close()
@@ -345,7 +345,13 @@ func variablePathEdges(tx *Tx, node *store.NodeRecord, outgoing, skipSelf bool, 
 		return nil
 	}
 	if outgoing {
+		if edgeType != "" {
+			return tx.graph.VisitOutgoingType(budget.ctx, node.ID, edgeType, visitEdge)
+		}
 		return tx.graph.VisitOutgoing(budget.ctx, node.ID, visitEdge)
+	}
+	if edgeType != "" {
+		return tx.graph.VisitIncomingType(budget.ctx, node.ID, edgeType, visitEdge)
 	}
 	return tx.graph.VisitIncoming(budget.ctx, node.ID, visitEdge)
 }

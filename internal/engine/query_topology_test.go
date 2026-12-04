@@ -21,7 +21,9 @@ func TestIDOnlyTraversalEligibility(t *testing.T) {
 	}{
 		{`MATCH (a)-[r:LINK]->(b) WHERE id(a) = $id RETURN id(r), id(b) ORDER BY id(b)`, true},
 		{`MATCH (a)-[:LINK]->(b)-[:LINK]->(c) WHERE id(a) = 1 RETURN id(c)`, true},
-		{`MATCH (a)-[:LINK]->(b) RETURN id(b)`, false},
+		{`MATCH (a)-[:LINK]->(b) RETURN id(b)`, true},
+		{`MATCH (a)-[:LINK]->(b)-[:LINK]->(c) RETURN id(c) ORDER BY id(c)`, true},
+		{`MATCH (a)-[:LINK]->(b) WHERE a.missing IS NULL RETURN id(b)`, false},
 		{`MATCH (a)-[:LINK]->(b) WHERE id(a) = 1 RETURN b`, false},
 		{`MATCH (a)-[:LINK]->(b) WHERE id(a) = 1 RETURN b.body`, false},
 		{`MATCH (a:Doc)-[:LINK]->(b) WHERE id(a) = 1 RETURN id(b)`, false},

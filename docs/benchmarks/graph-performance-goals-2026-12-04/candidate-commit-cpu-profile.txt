@@ -1,0 +1,89 @@
+File: latticedb-go.test
+Type: cpu
+Time: 2026-12-04 21:30:45 KST
+Duration: 7.27s, Total samples = 770ms (10.60%)
+Active filters:
+   focus=internal/engine\.\(\*DB\)\.Update
+Showing nodes accounting for 560ms, 72.73% of 770ms total
+Showing top 80 nodes out of 138
+      flat  flat%   sum%        cum   cum%
+     190ms 24.68% 24.68%      190ms 24.68%  runtime.fcntl
+     130ms 16.88% 41.56%      130ms 16.88%  go.etcd.io/bbolt/internal/common.(*Page).FastCheck
+     120ms 15.58% 57.14%      120ms 15.58%  syscall.rawsyscalln
+      30ms  3.90% 61.04%       30ms  3.90%  go.etcd.io/bbolt/internal/common.(*Page).Id (inline)
+      10ms  1.30% 62.34%       20ms  2.60%  github.com/mrchypark/latticedb-go/internal/engine.(*Tx).preparePageCommit
+      10ms  1.30% 63.64%       10ms  1.30%  github.com/mrchypark/latticedb-go/internal/store.snapshotMul (inline)
+      10ms  1.30% 64.94%       10ms  1.30%  go.etcd.io/bbolt/internal/common.(*Meta).Txid (inline)
+      10ms  1.30% 66.23%       10ms  1.30%  go.etcd.io/bbolt/internal/common.WriteInodeToPage
+      10ms  1.30% 67.53%       10ms  1.30%  internal/runtime/maps.(*Iter).Next
+      10ms  1.30% 68.83%       10ms  1.30%  runtime.(*fixalloc).alloc
+      10ms  1.30% 70.13%       10ms  1.30%  runtime.(*gcControllerState).heapGoalInternal
+      10ms  1.30% 71.43%       10ms  1.30%  runtime.memmove
+      10ms  1.30% 72.73%       10ms  1.30%  runtime.newArenaMayUnlock
+         0     0% 72.73%      560ms 72.73%  github.com/mrchypark/latticedb-go.(*DB).Update
+         0     0% 72.73%       30ms  3.90%  github.com/mrchypark/latticedb-go.(*DB).Update.func1
+         0     0% 72.73%       10ms  1.30%  github.com/mrchypark/latticedb-go.(*Tx).CreateEdge
+         0     0% 72.73%       20ms  2.60%  github.com/mrchypark/latticedb-go.(*Tx).SetProperty
+         0     0% 72.73%      560ms 72.73%  github.com/mrchypark/latticedb-go.BenchmarkGraphGoalCommit
+         0     0% 72.73%       20ms  2.60%  github.com/mrchypark/latticedb-go.BenchmarkGraphGoalCommit.func2
+         0     0% 72.73%       60ms  7.79%  github.com/mrchypark/latticedb-go.graphGoalChain
+         0     0% 72.73%       60ms  7.79%  github.com/mrchypark/latticedb-go.graphGoalSeedChain
+         0     0% 72.73%       10ms  1.30%  github.com/mrchypark/latticedb-go.graphGoalSeedChain.func1
+         0     0% 72.73%      560ms 72.73%  github.com/mrchypark/latticedb-go/internal/engine.(*DB).Update (inline)
+         0     0% 72.73%       10ms  1.30%  github.com/mrchypark/latticedb-go/internal/engine.(*DB).allocateEdgeID
+         0     0% 72.73%       10ms  1.30%  github.com/mrchypark/latticedb-go/internal/engine.(*DB).reserveIDsToDisk
+         0     0% 72.73%      560ms 72.73%  github.com/mrchypark/latticedb-go/internal/engine.(*DB).updateContext
+         0     0% 72.73%       10ms  1.30%  github.com/mrchypark/latticedb-go/internal/engine.(*Tx).CreateEdge
+         0     0% 72.73%       20ms  2.60%  github.com/mrchypark/latticedb-go/internal/engine.(*Tx).SetProperty
+         0     0% 72.73%       10ms  1.30%  github.com/mrchypark/latticedb-go/internal/engine.(*Tx).appendChange
+         0     0% 72.73%       10ms  1.30%  github.com/mrchypark/latticedb-go/internal/engine.(*Tx).appendChangefeed
+         0     0% 72.73%       10ms  1.30%  github.com/mrchypark/latticedb-go/internal/engine.(*Tx).appendNodeChanges
+         0     0% 72.73%       10ms  1.30%  github.com/mrchypark/latticedb-go/internal/engine.(*Tx).appendPropertyChanges
+         0     0% 72.73%      160ms 20.78%  github.com/mrchypark/latticedb-go/internal/engine.(*Tx).applyPageCommit
+         0     0% 72.73%      530ms 68.83%  github.com/mrchypark/latticedb-go/internal/engine.(*Tx).commitInternalContext
+         0     0% 72.73%      530ms 68.83%  github.com/mrchypark/latticedb-go/internal/engine.(*Tx).commitPages
+         0     0% 72.73%      510ms 66.23%  github.com/mrchypark/latticedb-go/internal/engine.(*Tx).commitPreparedPages
+         0     0% 72.73%      350ms 45.45%  github.com/mrchypark/latticedb-go/internal/engine.(*Tx).publishPageCommitLocked
+         0     0% 72.73%       20ms  2.60%  github.com/mrchypark/latticedb-go/internal/engine.(*Tx).requireNode
+         0     0% 72.73%       20ms  2.60%  github.com/mrchypark/latticedb-go/internal/engine.(*Tx).writableNode
+         0     0% 72.73%       20ms  2.60%  github.com/mrchypark/latticedb-go/internal/engine.(*queryBudget).readNode
+         0     0% 72.73%      350ms 45.45%  github.com/mrchypark/latticedb-go/internal/pagestore.(*Tx).Commit
+         0     0% 72.73%      140ms 18.18%  github.com/mrchypark/latticedb-go/internal/pagestore.(*Tx).Put (inline)
+         0     0% 72.73%       10ms  1.30%  github.com/mrchypark/latticedb-go/internal/pagestore.(*Tx).PutUint64
+         0     0% 72.73%       20ms  2.60%  github.com/mrchypark/latticedb-go/internal/pagestore.(*Tx).ReadBounded
+         0     0% 72.73%       20ms  2.60%  github.com/mrchypark/latticedb-go/internal/pagestore.(*Tx).ReadBoundedU64 (inline)
+         0     0% 72.73%       20ms  2.60%  github.com/mrchypark/latticedb-go/internal/pagestore.(*Tx).getLocked
+         0     0% 72.73%      140ms 18.18%  github.com/mrchypark/latticedb-go/internal/pagestore.(*Tx).put
+         0     0% 72.73%       20ms  2.60%  github.com/mrchypark/latticedb-go/internal/store.(*GraphState).ReadNode
+         0     0% 72.73%      100ms 12.99%  github.com/mrchypark/latticedb-go/internal/store.(*PageGraph).ApplyStreamOperations
+         0     0% 72.73%       20ms  2.60%  github.com/mrchypark/latticedb-go/internal/store.(*PageGraph).GetNode
+         0     0% 72.73%      160ms 20.78%  github.com/mrchypark/latticedb-go/internal/store.(*PageGraph).PageCommit
+         0     0% 72.73%       10ms  1.30%  github.com/mrchypark/latticedb-go/internal/store.(*PageGraph).PutNode
+         0     0% 72.73%      160ms 20.78%  github.com/mrchypark/latticedb-go/internal/store.(*PageGraph).pageCommit
+         0     0% 72.73%       10ms  1.30%  github.com/mrchypark/latticedb-go/internal/store.(*StreamStore).Publish
+         0     0% 72.73%       10ms  1.30%  github.com/mrchypark/latticedb-go/internal/store.BuildPersistedStreamOperations
+         0     0% 72.73%       10ms  1.30%  github.com/mrchypark/latticedb-go/internal/store.ReserveIDsFiles (inline)
+         0     0% 72.73%       10ms  1.30%  github.com/mrchypark/latticedb-go/internal/store.ReserveIDsFilesWithFault
+         0     0% 72.73%       10ms  1.30%  github.com/mrchypark/latticedb-go/internal/store.buildPersistedDeltaWithMetadataOwnership
+         0     0% 72.73%       10ms  1.30%  github.com/mrchypark/latticedb-go/internal/store.buildPersistedPageDelta (inline)
+         0     0% 72.73%       20ms  2.60%  github.com/mrchypark/latticedb-go/internal/store.encodeNormalizedPropertyMap
+         0     0% 72.73%       10ms  1.30%  github.com/mrchypark/latticedb-go/internal/store.encodePageStreamRecordBounded
+         0     0% 72.73%       20ms  2.60%  github.com/mrchypark/latticedb-go/internal/store.encodeValue
+         0     0% 72.73%       10ms  1.30%  github.com/mrchypark/latticedb-go/internal/store.estimatePropertyMapBytes
+         0     0% 72.73%       10ms  1.30%  github.com/mrchypark/latticedb-go/internal/store.estimateValueBytes
+         0     0% 72.73%       10ms  1.30%  github.com/mrchypark/latticedb-go/internal/store.streamRecordBytes
+         0     0% 72.73%       10ms  1.30%  github.com/mrchypark/latticedb-go/internal/store.syncDirectory
+         0     0% 72.73%       20ms  2.60%  github.com/mrchypark/latticedb-go/internal/store.visitDecodedPageRecord[go.shape.struct { ID uint64; Labels []string; Properties github.com/mrchypark/latticedb-go/internal/store.Properties }]
+         0     0% 72.73%      140ms 18.18%  go.etcd.io/bbolt.(*Bucket).Put
+         0     0% 72.73%       10ms  1.30%  go.etcd.io/bbolt.(*Bucket).node
+         0     0% 72.73%      130ms 16.88%  go.etcd.io/bbolt.(*Bucket).pageNode
+         0     0% 72.73%       10ms  1.30%  go.etcd.io/bbolt.(*Bucket).spill
+         0     0% 72.73%       20ms  2.60%  go.etcd.io/bbolt.(*Cursor).Seek
+         0     0% 72.73%       10ms  1.30%  go.etcd.io/bbolt.(*Cursor).node
+         0     0% 72.73%      130ms 16.88%  go.etcd.io/bbolt.(*Cursor).search
+         0     0% 72.73%       30ms  3.90%  go.etcd.io/bbolt.(*Cursor).searchPage
+         0     0% 72.73%      130ms 16.88%  go.etcd.io/bbolt.(*Cursor).seek
+         0     0% 72.73%       10ms  1.30%  go.etcd.io/bbolt.(*DB).Begin
+         0     0% 72.73%       10ms  1.30%  go.etcd.io/bbolt.(*DB).beginTx
+         0     0% 72.73%       10ms  1.30%  go.etcd.io/bbolt.(*DB).meta
+         0     0% 72.73%      340ms 44.16%  go.etcd.io/bbolt.(*Tx).Commit

@@ -1,0 +1,7 @@
+goos: darwin
+goarch: arm64
+pkg: github.com/mrchypark/latticedb-go
+cpu: Apple M3
+BenchmarkGraphGoalMixedReadWrite-2   	   10000	   1222773 ns/op	     22624 alloc-B/op	       197.9 alloc-objects/op	  11298406 anon-resident-B	         0.1539 cores-used	    188133 cpu-ns/op	      1472 edges/s	   1990656 file-resident-B	      7727 gc-pause-ns/op	         0.008700 gc/op	 298456417 max-ns	         1.000 on-time-ratio	     31208 p50-ns	  55102166 p95-ns	 106874250 p99-ns	   4080264 peak-heap-B	  46415872 process-peak-rss-B	       817.8 qps	       736.0 read-ops/s	       736.0 rows/s	        81.78 write-ops/s
+PASS
+ok  	github.com/mrchypark/latticedb-go	18.856s

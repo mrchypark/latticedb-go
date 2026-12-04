@@ -1,0 +1,10 @@
+goos: darwin
+goarch: arm64
+pkg: github.com/mrchypark/latticedb-go
+cpu: Apple M3
+BenchmarkGraphGoalStageCPU/read_node-2         	      50	      3658 ns/op	       797.6 alloc-B/op	        15.16 alloc-objects/op	  30756044 anon-resident-B	         2.173 cores-used	      7220 cpu-ns/op	         0 edges/s	    122880 file-resident-B	         0 gc-pause-ns/op	         0 gc/op	     12292 max-ns	         1.000 on-time-ratio	      1875 p50-ns	      3375 p95-ns	      5209 p99-ns	    215280 peak-heap-B	  45203456 process-peak-rss-B	    300902 qps	         0 rows/s
+BenchmarkGraphGoalStageCPU/traversal_query-2   	      50	     11194 ns/op	      5557 alloc-B/op	       122.2 alloc-objects/op	  30756044 anon-resident-B	         1.168 cores-used	     12940 cpu-ns/op	         0 edges/s	    188416 file-resident-B	         0 gc-pause-ns/op	         0 gc/op	     21125 max-ns	         1.000 on-time-ratio	      8916 p50-ns	     15250 p95-ns	     18416 p99-ns	    228664 peak-heap-B	  45203456 process-peak-rss-B	     90300 qps	         0 rows/s
+BenchmarkGraphGoalStageCPU/decode_edge-2       	      50	      3983 ns/op	      1437 alloc-B/op	        34.16 alloc-objects/op	  30756044 anon-resident-B	         1.397 cores-used	      5200 cpu-ns/op	         0 edges/s	    188416 file-resident-B	         0 gc-pause-ns/op	         0 gc/op	     16375 max-ns	         1.000 on-time-ratio	      2167 p50-ns	      5375 p95-ns	     10667 p99-ns	    224280 peak-heap-B	  45203456 process-peak-rss-B	    268697 qps	         0 rows/s
+BenchmarkGraphGoalStageCPU/encode_write-2      	      50	   5878361 ns/op	     80717 alloc-B/op	       292.6 alloc-objects/op	  30860902 anon-resident-B	         0.07367 cores-used	    433020 cpu-ns/op	         0 edges/s	    368640 file-resident-B	      1008 gc-pause-ns/op	         0.02000 gc/op	   9052750 max-ns	         1.000 on-time-ratio	   6121166 p50-ns	   7383500 p95-ns	   8854291 p99-ns	   3304296 peak-heap-B	  45203456 process-peak-rss-B	       170.1 qps	         0 rows/s
+PASS
+ok  	github.com/mrchypark/latticedb-go	12.860s

@@ -1,0 +1,89 @@
+File: latticedb-go.test
+Type: cpu
+Time: 2026-12-04 21:30:18 KST
+Duration: 4.48s, Total samples = 2.42s (53.98%)
+Active filters:
+   focus=internal/engine\.\(\*DB\)\.Query
+Showing nodes accounting for 0.81s, 33.47% of 2.42s total
+Showing top 80 nodes out of 185
+      flat  flat%   sum%        cum   cum%
+     0.04s  1.65%  1.65%      0.04s  1.65%  cmpbody
+     0.04s  1.65%  3.31%      0.04s  1.65%  runtime.mallocgcSmallScanNoHeaderSC3
+     0.03s  1.24%  4.55%      0.74s 30.58%  github.com/mrchypark/latticedb-go/internal/engine.(*queryPlan).executeWithInput
+     0.03s  1.24%  5.79%      0.03s  1.24%  runtime.memclrNoHeapPointers
+     0.03s  1.24%  7.02%      0.08s  3.31%  sort.Search (inline)
+     0.02s  0.83%  7.85%      0.02s  0.83%  github.com/mrchypark/latticedb-go/internal/engine.(*queryBudget).check
+     0.02s  0.83%  8.68%      0.19s  7.85%  github.com/mrchypark/latticedb-go/internal/store.(*PageGraph).ReadNodeOwned
+     0.02s  0.83%  9.50%      0.02s  0.83%  internal/runtime/maps.memHashAES
+     0.02s  0.83% 10.33%      0.02s  0.83%  runtime.getGCMask (inline)
+     0.02s  0.83% 11.16%      0.08s  3.31%  runtime.growslice
+     0.02s  0.83% 11.98%      0.03s  1.24%  runtime.mallocgcSmallScanNoHeaderSC2
+     0.02s  0.83% 12.81%      0.03s  1.24%  runtime.mallocgcSmallScanNoHeaderSC5
+     0.02s  0.83% 13.64%      0.02s  0.83%  runtime.mallocgcTinySC2
+     0.01s  0.41% 14.05%      0.05s  2.07%  bytes.Compare (inline)
+     0.01s  0.41% 14.46%      0.01s  0.41%  encoding/binary.Uvarint (inline)
+     0.01s  0.41% 14.88%      0.02s  0.83%  github.com/mrchypark/latticedb-go/internal/engine.(*DB).admitGenerationLeaseLocked
+     0.01s  0.41% 15.29%      0.01s  0.41%  github.com/mrchypark/latticedb-go/internal/engine.(*GenerationLease).Release
+     0.01s  0.41% 15.70%      0.59s 24.38%  github.com/mrchypark/latticedb-go/internal/engine.(*patternQueryIterator).Next
+     0.01s  0.41% 16.12%      0.58s 23.97%  github.com/mrchypark/latticedb-go/internal/engine.(*patternQueryIterator).apply
+     0.01s  0.41% 16.53%      0.03s  1.24%  github.com/mrchypark/latticedb-go/internal/engine.(*queryBudget).ReservePageRead
+     0.01s  0.41% 16.94%      0.01s  0.41%  github.com/mrchypark/latticedb-go/internal/engine.(*queryPlan).bindingNodeID
+     0.01s  0.41% 17.36%      0.05s  2.07%  github.com/mrchypark/latticedb-go/internal/engine.(*queryPlan).directedTraversalIDs
+     0.01s  0.41% 17.77%      0.01s  0.41%  github.com/mrchypark/latticedb-go/internal/engine.(*queryPlan).mutates
+     0.01s  0.41% 18.18%      0.01s  0.41%  github.com/mrchypark/latticedb-go/internal/engine.(*querySourceRoot).setRows (inline)
+     0.01s  0.41% 18.60%      0.04s  1.65%  github.com/mrchypark/latticedb-go/internal/engine.(*querySourceScope).close
+     0.01s  0.41% 19.01%      0.62s 25.62%  github.com/mrchypark/latticedb-go/internal/engine.(*returnClause).renderIterator
+     0.01s  0.41% 19.42%      0.01s  0.41%  github.com/mrchypark/latticedb-go/internal/engine.(*returnClause).renderRow
+     0.01s  0.41% 19.83%      0.02s  0.83%  github.com/mrchypark/latticedb-go/internal/engine.boundNode (inline)
+     0.01s  0.41% 20.25%      0.29s 11.98%  github.com/mrchypark/latticedb-go/internal/engine.edgePattern.apply
+     0.01s  0.41% 20.66%      0.25s 10.33%  github.com/mrchypark/latticedb-go/internal/pagestore.(*Tx).scanPairIDs
+     0.01s  0.41% 21.07%      0.11s  4.55%  github.com/mrchypark/latticedb-go/internal/store.(*GraphState).ReadEdgeOwned
+     0.01s  0.41% 21.49%      0.20s  8.26%  github.com/mrchypark/latticedb-go/internal/store.(*GraphState).ReadNodeOwned
+     0.01s  0.41% 21.90%      0.03s  1.24%  github.com/mrchypark/latticedb-go/internal/store.(*PageGraph).ReadNodeOwned.func1
+     0.01s  0.41% 22.31%      0.04s  1.65%  github.com/mrchypark/latticedb-go/internal/store.decodePageEdgeWithMode
+     0.01s  0.41% 22.73%      0.01s  0.41%  github.com/mrchypark/latticedb-go/internal/store.pageReadBudgetFromContext (inline)
+     0.01s  0.41% 23.14%      0.17s  7.02%  github.com/mrchypark/latticedb-go/internal/store.visitDecodedPageRecord[go.shape.struct { ID uint64; Labels []string; Properties github.com/mrchypark/latticedb-go/internal/store.Properties }]
+     0.01s  0.41% 23.55%      0.06s  2.48%  go.etcd.io/bbolt.(*Cursor).nsearch
+     0.01s  0.41% 23.97%      0.01s  0.41%  go.etcd.io/bbolt/internal/common.(*Page).BranchPageElements (inline)
+     0.01s  0.41% 24.38%      0.01s  0.41%  go.etcd.io/bbolt/internal/common.(*Page).FastCheck
+     0.01s  0.41% 24.79%      0.01s  0.41%  hash/crc32.archUpdateIEEE
+     0.01s  0.41% 25.21%      0.01s  0.41%  internal/abi.(*MapType).IndirectKey (inline)
+     0.01s  0.41% 25.62%      0.01s  0.41%  internal/runtime/atomic.(*Uint64).Add (inline)
+     0.01s  0.41% 26.03%      0.01s  0.41%  internal/runtime/atomic.(*UnsafePointer).Load (inline)
+     0.01s  0.41% 26.45%      0.02s  0.83%  internal/runtime/maps.(*Map).getWithKeySmall
+     0.01s  0.41% 26.86%      0.01s  0.41%  internal/runtime/maps.(*Map).putSlotSmallFastStr
+     0.01s  0.41% 27.27%      0.01s  0.41%  runtime.(*_panic).nextFrame
+     0.01s  0.41% 27.69%      0.01s  0.41%  runtime.(*lfstack).push
+     0.01s  0.41% 28.10%      0.01s  0.41%  runtime.(*mspan).writeHeapBitsSmall
+     0.01s  0.41% 28.51%      0.01s  0.41%  runtime.acquirem (inline)
+     0.01s  0.41% 28.93%      0.01s  0.41%  runtime.efaceeq
+     0.01s  0.41% 29.34%      0.01s  0.41%  runtime.getMCache (inline)
+     0.01s  0.41% 29.75%      0.02s  0.83%  runtime.makeslice
+     0.01s  0.41% 30.17%      0.15s  6.20%  runtime.mallocgc
+     0.01s  0.41% 30.58%      0.02s  0.83%  runtime.mallocgcSmallScanNoHeaderSC1
+     0.01s  0.41% 30.99%      0.01s  0.41%  runtime.mallocgcSmallScanNoHeaderSC4
+     0.01s  0.41% 31.40%      0.01s  0.41%  runtime.memequal
+     0.01s  0.41% 31.82%      0.01s  0.41%  runtime.memequal64
+     0.01s  0.41% 32.23%      0.01s  0.41%  runtime.nanotime1
+     0.01s  0.41% 32.64%      0.01s  0.41%  runtime.roundupsize (inline)
+     0.01s  0.41% 33.06%      0.03s  1.24%  runtime.slicebytetostring
+     0.01s  0.41% 33.47%      0.01s  0.41%  runtime.typehash
+         0     0% 33.47%      0.81s 33.47%  github.com/mrchypark/latticedb-go.(*DB).Query
+         0     0% 33.47%      0.81s 33.47%  github.com/mrchypark/latticedb-go.BenchmarkGraphGoalConcurrency.func1.1
+         0     0% 33.47%      0.02s  0.83%  github.com/mrchypark/latticedb-go/internal/engine.(*DB).Begin
+         0     0% 33.47%      0.81s 33.47%  github.com/mrchypark/latticedb-go/internal/engine.(*DB).Query (inline)
+         0     0% 33.47%      0.79s 32.64%  github.com/mrchypark/latticedb-go/internal/engine.(*DB).View
+         0     0% 33.47%      0.02s  0.83%  github.com/mrchypark/latticedb-go/internal/engine.(*DB).beginAfterWriteLock
+         0     0% 33.47%      0.01s  0.41%  github.com/mrchypark/latticedb-go/internal/engine.(*DB).cachedQueryPlan
+         0     0% 33.47%      0.81s 33.47%  github.com/mrchypark/latticedb-go/internal/engine.(*DB).queryContext
+         0     0% 33.47%      0.74s 30.58%  github.com/mrchypark/latticedb-go/internal/engine.(*DB).queryContext.func2
+         0     0% 33.47%      0.01s  0.41%  github.com/mrchypark/latticedb-go/internal/engine.(*DB).timeNow
+         0     0% 33.47%      0.03s  1.24%  github.com/mrchypark/latticedb-go/internal/engine.(*Tx).finish
+         0     0% 33.47%      0.03s  1.24%  github.com/mrchypark/latticedb-go/internal/engine.(*Tx).rollbackInternal
+         0     0% 33.47%      0.59s 24.38%  github.com/mrchypark/latticedb-go/internal/engine.(*limitQueryIterator).Next
+         0     0% 33.47%      0.01s  0.41%  github.com/mrchypark/latticedb-go/internal/engine.(*queryBudget).escapeSource
+         0     0% 33.47%      0.01s  0.41%  github.com/mrchypark/latticedb-go/internal/engine.(*queryBudget).escapeSource.func1
+         0     0% 33.47%      0.01s  0.41%  github.com/mrchypark/latticedb-go/internal/engine.(*queryBudget).iteratorSources
+         0     0% 33.47%      0.03s  1.24%  github.com/mrchypark/latticedb-go/internal/engine.(*queryBudget).ownSource
+         0     0% 33.47%      0.13s  5.37%  github.com/mrchypark/latticedb-go/internal/engine.(*queryBudget).readEdge
+         0     0% 33.47%      0.21s  8.68%  github.com/mrchypark/latticedb-go/internal/engine.(*queryBudget).readNode

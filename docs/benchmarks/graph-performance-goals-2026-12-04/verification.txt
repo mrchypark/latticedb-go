@@ -1,0 +1,41 @@
+go test -count=1 ./...
+PASS
+
+go vet ./...
+PASS
+
+go test -race -count=1 ./internal/pagestore ./internal/store
+PASS
+
+go test -race -count=1 ./internal/engine -run 'Test(PageSnapshotGrowthBackpressureReleasesWriter|PageCommit|FTSNamespaceInvalidationUsesOpenBudget|StaleFTSCleanupAndPreparationShareOpenBudget|PageGraph|.*Crash.*|.*Recovery.*)'
+PASS
+
+go test -race -count=1 ./internal/pagestore
+PASS
+
+go test -count=1 ./internal/pagestore -run TestMappedHeadroomForExistingStore
+PASS
+
+go test -count=1 ./internal/store -run 'Test.*Stream'
+PASS
+
+go test -count=1 ./internal/engine -run 'Test.*(Stream|Changefeed|Property)'
+PASS
+
+git diff --check
+PASS
+
+GOOS=windows GOARCH=amd64 go test -c -o /tmp/latticedb-pagestore-windows.test.exe ./internal/pagestore
+PASS
+
+GOOS=linux GOARCH=amd64 go test -c -o /tmp/latticedb-pagestore-linux.test ./internal/pagestore
+PASS
+
+Final benchmark invariants:
+
+limit-compliance-ratio=1.000
+answer-match-ratio=1.000
+two-hop answer-digest-53=2223367965494796
+two-hop expected-rows=9998
+on-time-ratio=1.000 for all final candidate query rows
+unnecessary-edge-decode-ratio=0.000 for typed low-selectivity fanout

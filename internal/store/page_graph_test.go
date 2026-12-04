@@ -253,8 +253,20 @@ func TestPageGraphUpdatesSkipUnchangedPostings(t *testing.T) {
 	assertIDs("label C", func(visit func(uint64) error) error { return page.VisitLabel(context.Background(), "C", visit) }, []uint64{2})
 	assertIDs("outgoing 1", func(visit func(uint64) error) error { return page.VisitOutgoing(context.Background(), 1, visit) }, []uint64{10})
 	assertIDs("outgoing 2", func(visit func(uint64) error) error { return page.VisitOutgoing(context.Background(), 2, visit) }, []uint64{11})
+	assertIDs("outgoing 2 type T", func(visit func(uint64) error) error {
+		return page.VisitOutgoingType(context.Background(), 2, "T", visit)
+	}, []uint64{11})
+	assertIDs("outgoing 2 type R", func(visit func(uint64) error) error {
+		return page.VisitOutgoingType(context.Background(), 2, "R", visit)
+	}, nil)
 	assertIDs("incoming 2", func(visit func(uint64) error) error { return page.VisitIncoming(context.Background(), 2, visit) }, []uint64{10})
 	assertIDs("incoming 3", func(visit func(uint64) error) error { return page.VisitIncoming(context.Background(), 3, visit) }, []uint64{11})
+	assertIDs("incoming 3 type T", func(visit func(uint64) error) error {
+		return page.VisitIncomingType(context.Background(), 3, "T", visit)
+	}, []uint64{11})
+	assertIDs("incoming 3 type S", func(visit func(uint64) error) error {
+		return page.VisitIncomingType(context.Background(), 3, "S", visit)
+	}, nil)
 	assertIDs("edge type R", func(visit func(uint64) error) error { return page.VisitEdgeType(context.Background(), "R", visit) }, []uint64{10})
 	assertIDs("edge type S", func(visit func(uint64) error) error { return page.VisitEdgeType(context.Background(), "S", visit) }, nil)
 	assertIDs("edge type T", func(visit func(uint64) error) error { return page.VisitEdgeType(context.Background(), "T", visit) }, []uint64{11})
@@ -275,6 +287,120 @@ func TestPageGraphUpdatesSkipUnchangedPostings(t *testing.T) {
 	}
 	if !reflect.DeepEqual(canonicalIDs, []uint64{10, 11}) {
 		t.Fatalf("canonical edge order = %v, want [10 11] after source change", canonicalIDs)
+	}
+}
+
+func TestPageGraphTypedPostingDetectsCorruptionAndAcceptsLegacyEmpty(t *testing.T) {
+	db, err := pagestore.Open(filepath.Join(t.TempDir(), "typed-postings.pages"), pagestore.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	write, err := db.Begin(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := &PageGraph{Tx: write}
+	for _, id := range []uint64{1, 2} {
+		if err := page.PutNode(&NodeRecord{ID: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := page.PutEdge(&EdgeRecord{ID: 10, SourceID: 1, TargetID: 2, Type: "R"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := write.Put(pageOutgoing, pagePair(1, 20), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := write.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	read, err := db.Begin(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page = &PageGraph{Tx: read}
+	var ids []uint64
+	if err := page.VisitOutgoingType(context.Background(), 1, "R", func(id uint64) error {
+		ids = append(ids, id)
+		return nil
+	}); err != nil || !reflect.DeepEqual(ids, []uint64{10, 20}) {
+		t.Fatalf("typed ids=%v err=%v", ids, err)
+	}
+	if err := read.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+
+	write, err = db.Begin(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := write.Put(pageOutgoing, pagePair(1, 10), []byte{1, 2, 3}); err != nil {
+		t.Fatal(err)
+	}
+	if err := write.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	read, err = db.Begin(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer read.Rollback()
+	page = &PageGraph{Tx: read}
+	if err := page.VisitOutgoingType(context.Background(), 1, "R", func(uint64) error { return nil }); err == nil {
+		t.Fatal("corrupt typed posting was accepted")
+	}
+}
+
+func TestPageGraphTypedScanSkipsNonMatchingEdgeRecordDecode(t *testing.T) {
+	db, err := pagestore.Open(filepath.Join(t.TempDir(), "typed-skip.pages"), pagestore.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	write, err := db.Begin(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := &PageGraph{Tx: write}
+	for _, id := range []uint64{1, 2} {
+		if err := page.PutNode(&NodeRecord{ID: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, edge := range []*EdgeRecord{
+		{ID: 10, SourceID: 1, TargetID: 2, Type: "MATCH"},
+		{ID: 20, SourceID: 1, TargetID: 2, Type: "OTHER"},
+	} {
+		if err := page.PutEdge(edge); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Keep the OTHER posting's valid type tag while corrupting its edge record.
+	// A typed MATCH scan must reject the record before edge decoding starts.
+	if err := write.Put(pageEdges, pageID(20), []byte{0xff}); err != nil {
+		t.Fatal(err)
+	}
+	if err := write.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	read, err := db.Begin(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer read.Rollback()
+	page = &PageGraph{Tx: read}
+	var ids []uint64
+	if err := page.VisitOutgoingType(context.Background(), 1, "MATCH", func(id uint64) error {
+		ids = append(ids, id)
+		return nil
+	}); err != nil || !reflect.DeepEqual(ids, []uint64{10}) {
+		t.Fatalf("typed ids=%v err=%v", ids, err)
+	}
+	if err := page.VisitOutgoing(context.Background(), 1, func(id uint64) error {
+		return page.VisitEdge(context.Background(), id, func(*EdgeRecord) error { return nil })
+	}); err == nil {
+		t.Fatal("all-type scan unexpectedly decoded only matching edge records")
 	}
 }
 

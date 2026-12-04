@@ -150,6 +150,50 @@ func TestSnapshotGrowthReturnsBeforeCommitAndCanRetry(t *testing.T) {
 	}
 }
 
+func TestMappedHeadroomForExistingStore(t *testing.T) {
+	db, path := openTestDB(t)
+	write, err := db.Begin(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := write.Put("payload", []byte("large"), bytes.Repeat([]byte("x"), 2<<20)); err != nil {
+		t.Fatal(err)
+	}
+	if err := write.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err = Open(path, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if want := mmapSizeFor(info.Size()); db.mapSize <= want {
+		t.Fatalf("mapped headroom=%d, base capacity=%d, initial=%d, file=%d", db.mapSize, want, mappedHeadroom(path, false), info.Size())
+	}
+	read, err := db.Begin(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer read.Rollback()
+	write, err = db.Begin(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := write.Put("revision", []byte("current"), []byte("bounded")); err != nil {
+		t.Fatal(err)
+	}
+	if err := write.Commit(); err != nil {
+		t.Fatalf("bounded write with pinned reader: %v", err)
+	}
+}
+
 func TestSnapshotKeepsOldViewAndCloseIsIndependent(t *testing.T) {
 	db, _ := openTestDB(t)
 	seed, err := db.Begin(true)

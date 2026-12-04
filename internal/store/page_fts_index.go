@@ -190,6 +190,30 @@ func (page *PageGraph) InvalidateFTSIndexNamespace(ctx context.Context, prefix s
 	})
 }
 
+// FTSIndexNamespacePresent reports whether a ready index exists under prefix.
+// Open uses it to avoid a write transaction when no stale configured-property
+// index needs cleanup.
+func (page *PageGraph) FTSIndexNamespacePresent(ctx context.Context, prefix string) (bool, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	present := false
+	err := page.Tx.Scan(ctx, pageFTSReady, nil, nil, func(key, _ []byte) error {
+		if len(key) < 2 {
+			return errors.New("invalid FTS index readiness key")
+		}
+		n := int(binary.BigEndian.Uint16(key[:2]))
+		if len(key) != n+2 {
+			return errors.New("invalid FTS index readiness key")
+		}
+		if strings.HasPrefix(string(key[2:]), prefix) {
+			present = true
+		}
+		return nil
+	})
+	return present, err
+}
+
 func (page *PageGraph) FTSIndexStats(index string) (PageFTSStats, error) {
 	return page.ftsIndexStatsContext(context.Background(), index)
 }

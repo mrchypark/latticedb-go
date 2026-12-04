@@ -53,7 +53,7 @@ func (plan *queryPlan) directedTraversalIDs(tx *Tx, row queryRow, pattern edgePa
 	var charged uint64
 	defer func() { budget.releaseTemporary(charged) }()
 	// Posting scans check context but do not charge the query work budget.
-	err = tx.graph.VisitOutgoing(queryScanContext(budget), id, func(edgeID uint64) error {
+	visit := func(edgeID uint64) error {
 		if err := budget.check(1, 0); err != nil {
 			return err
 		}
@@ -70,10 +70,17 @@ func (plan *queryPlan) directedTraversalIDs(tx *Tx, row queryRow, pattern edgePa
 		}
 		ids = append(ids, edgeID)
 		return nil
-	})
+	}
+	if pattern.EdgeType == "" {
+		err = tx.graph.VisitOutgoing(queryScanContext(budget), id, visit)
+	} else {
+		err = tx.graph.VisitOutgoingType(queryScanContext(budget), id, pattern.EdgeType, visit)
+	}
 	if err != nil {
 		return nil, true, err
 	}
-	slices.Sort(ids)
+	if !slices.IsSorted(ids) {
+		slices.Sort(ids)
+	}
 	return ids, true, nil
 }

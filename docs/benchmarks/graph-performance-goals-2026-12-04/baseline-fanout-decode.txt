@@ -1,0 +1,8 @@
+goos: darwin
+goarch: arm64
+pkg: github.com/mrchypark/latticedb-go
+cpu: Apple M3
+BenchmarkGraphTypedFanoutDisk/typed_low_selectivity-2         	      10	  10821533 ns/op	   6302709 alloc-B/op	    139267 alloc-objects/op	  32505856 anon-resident-B	3157923125780646 answer-digest-53	         1.176 cores-used	  12726500 cpu-ns/op	         2.000 edge-decode-per-result	    189267 edges/s	      2048 expected-rows	   1007616 file-resident-B	     95412 gc-pause-ns/op	         3.000 gc/op	  11128167 max-ns	         1.000 on-time-ratio	  10730542 p50-ns	  10986167 p95-ns	  10986167 p99-ns	   4352032 peak-heap-B	  47136768 process-peak-rss-B	        92.42 qps	    189267 rows/s	         0.5000 unnecessary-edge-decode-ratio	      4096 warm-edges-decoded	 6303331 B/op	  139267 allocs/op
+BenchmarkGraphTypedFanoutDisk/all_types-2                     	      10	  47251792 ns/op	  10163104 alloc-B/op	    204716 alloc-objects/op	  15597568 anon-resident-B	1629309702553062 answer-digest-53	         1.020 cores-used	  48196500 cpu-ns/op	         1.000 edge-decode-per-result	     86686 edges/s	      4096 expected-rows	   1007616 file-resident-B	    985596 gc-pause-ns/op	         3.900 gc/op	  68365375 max-ns	         1.000 on-time-ratio	  42312542 p50-ns	  55652875 p95-ns	  55652875 p99-ns	   8911272 peak-heap-B	  47267840 process-peak-rss-B	        21.16 qps	     86686 rows/s	         0 unnecessary-edge-decode-ratio	      4096 warm-edges-decoded	10163726 B/op	  204716 allocs/op
+PASS
+ok  	github.com/mrchypark/latticedb-go	8.591s

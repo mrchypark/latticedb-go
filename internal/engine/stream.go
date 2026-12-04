@@ -538,7 +538,8 @@ func (tx *Tx) appendPropertyChanges(entity string, id uint64, before, after stor
 		if oldOK == newOK && (!oldOK || reflect.DeepEqual(oldValue, newValue)) {
 			continue
 		}
-		payload := map[string]any{"key": key}
+		payload := make(map[string]any, 6)
+		payload["key"] = key
 		if entity == "node" {
 			payload["node_id"] = int64(id)
 		} else {
@@ -602,7 +603,7 @@ func changefeedValueType(value any) string {
 }
 
 func (tx *Tx) appendChange(kind string, payload map[string]any) {
-	sequence := tx.graph.Streams.Publish(changeStreamName, kind, payload)
+	sequence := tx.graph.Streams.PublishOwned(changeStreamName, kind, payload)
 	tx.recordStreamOperation(store.StreamOperation{Type: "publish", Stream: changeStreamName, Sequence: sequence, Kind: kind, Payload: payload})
 }
 

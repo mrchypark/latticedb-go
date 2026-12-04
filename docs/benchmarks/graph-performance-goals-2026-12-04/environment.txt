@@ -1,0 +1,11 @@
+date=2026-12-04
+os=darwin
+arch=arm64
+cpu=Apple M3
+go=go1.27.4
+GOMAXPROCS=2
+baseline=origin/main a6b156255f28022985e5bf9458b88eea43815da2 (v0.16.1)
+candidate=feature/graph-performance-goals (uncommitted working tree)
+metrics=LATTICEDB_GRAPH_METRICS=1
+on_time_deadline=1s
+host_note=Load average ranged from about 9 to 23 during collection; wall-clock tails are noisy.

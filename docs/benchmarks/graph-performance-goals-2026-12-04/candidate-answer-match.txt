@@ -1,0 +1,9 @@
+goos: darwin
+goarch: arm64
+pkg: github.com/mrchypark/latticedb-go
+cpu: Apple M3
+BenchmarkGraphGoalAnswerMatch/one_hop-2         	       1	 124196041 ns/op	  24596160 alloc-B/op	    433845 alloc-objects/op	  80458547 anon-resident-B	6459453358823172 answer-digest-53	         1.000 answer-match-ratio	         1.075 cores-used	 133526000 cpu-ns/op	     80519 edges/s	      9999 expected-rows	   2744320 file-resident-B	    113458 gc-pause-ns/op	         1.000 gc/op	 114884709 max-ns	         1.000 on-time-ratio	 114884709 p50-ns	 114884709 p95-ns	 114884709 p99-ns	  67388376 peak-heap-B	  96993280 process-peak-rss-B	         8.053 qps	     80519 rows/s
+BenchmarkGraphGoalAnswerMatch/two_hop-2         	       1	 194251083 ns/op	  43086088 alloc-B/op	    823913 alloc-objects/op	  87903436 anon-resident-B	2223367965494796 answer-digest-53	         1.000 answer-match-ratio	         1.102 cores-used	 214105000 cpu-ns/op	    102952 edges/s	      9998 expected-rows	   3563520 file-resident-B	    108749 gc-pause-ns/op	         1.000 gc/op	 174302333 max-ns	         1.000 on-time-ratio	 174302333 p50-ns	 174302333 p95-ns	 174302333 p99-ns	  75514624 peak-heap-B	 105365504 process-peak-rss-B	         5.148 qps	     51474 rows/s
+BenchmarkGraphGoalAnswerMatch/anchored_properties-2         	       1	    419083 ns/op	      4464 alloc-B/op	       106.0 alloc-objects/op	  87903436 anon-resident-B	5066185868142221 answer-digest-53	         1.000 answer-match-ratio	         1.424 cores-used	    565000 cpu-ns/op	      2521 edges/s	         1.000 expected-rows	   3563520 file-resident-B	         0 gc-pause-ns/op	         0 gc/op	    112542 max-ns	         1.000 on-time-ratio	    112542 p50-ns	    112542 p95-ns	    112542 p99-ns	  28198120 peak-heap-B	 105431040 process-peak-rss-B	      2521 qps	      2521 rows/s
+PASS
+ok  	github.com/mrchypark/latticedb-go	7.570s

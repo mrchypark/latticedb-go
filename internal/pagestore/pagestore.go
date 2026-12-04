@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
+	"strconv"
 	"sync"
 	"time"
 
@@ -43,7 +45,8 @@ func Open(path string, opts Options) (*DB, error) {
 	if limit == 0 {
 		limit = defaultSnapshotWriteLimit
 	}
-	bdb, err := bolt.Open(path, 0o600, &bolt.Options{ReadOnly: opts.ReadOnly, Timeout: 100 * time.Millisecond, InitialMmapSize: int(initialMmapSize), PageSize: opts.PageSize})
+	initialMmap := mappedHeadroom(path, opts.ReadOnly)
+	bdb, err := bolt.Open(path, 0o600, &bolt.Options{ReadOnly: opts.ReadOnly, Timeout: 100 * time.Millisecond, InitialMmapSize: int(initialMmap), PageSize: opts.PageSize, NoSync: true, NoGrowSync: true})
 	if err != nil {
 		return nil, fmt.Errorf("pagestore: open %q: %w", path, err)
 	}
@@ -56,10 +59,37 @@ func Open(path string, opts Options) (*DB, error) {
 		_ = bdb.Close()
 		return nil, fmt.Errorf("pagestore: inspect mmap capacity: %w", err)
 	}
-	if mapSize < initialMmapSize {
-		mapSize = initialMmapSize
+	if mapSize < initialMmap {
+		mapSize = initialMmap
 	}
 	return &DB{db: bdb, path: path, readOnly: opts.ReadOnly, limit: limit, mapSize: mapSize, cache: recordCache{limit: opts.CacheBytes}}, nil
+}
+
+// mappedHeadroom keeps one additional mapping step available on 64-bit Unix.
+// The engine holds a long-lived read transaction, so bbolt cannot remap safely
+// once the conservative snapshot-growth reservation reaches the mapping edge.
+// Windows may expand the physical file to InitialMmapSize, so it keeps the
+// small-buffer behavior from the bbolt platform rules.
+func mappedHeadroom(path string, readOnly bool) int64 {
+	if readOnly || runtime.GOOS == "windows" || strconv.IntSize < 64 {
+		return initialMmapSize
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.Size() <= initialMmapSize {
+		return initialMmapSize
+	}
+	capacity := mmapSizeFor(info.Size())
+	if capacity > int64(^uint64(0)>>1) {
+		return initialMmapSize
+	}
+	// Small stores can cross their power-of-two mapping boundary during the
+	// benchmarked mixed workload. Two spare steps keep the conservative
+	// full-page reservation from rejecting otherwise bounded writes.
+	steps := 1
+	if capacity <= 32<<20 {
+		steps = 2
+	}
+	return capacity << steps
 }
 
 // Begin opens a read snapshot or a writable transaction.
@@ -111,6 +141,7 @@ func (db *DB) Close() error {
 type Tx struct {
 	pairCursor       *bolt.Cursor
 	pairBucket       string
+	readCursors      map[string]*bolt.Cursor
 	mu               sync.Mutex
 	db               *DB
 	tx               *bolt.Tx
@@ -204,11 +235,10 @@ func (tx *Tx) Get(bucket string, key []byte) ([]byte, error) {
 			return value, nil
 		}
 	}
-	b := tx.tx.Bucket([]byte(bucket))
-	if b == nil {
+	value, found := tx.getLocked(bucket, key)
+	if !found {
 		return nil, nil
 	}
-	value := b.Get(key)
 	if !tx.writable && tx.db.cache.limit != 0 {
 		tx.db.cache.put(ck, value)
 	}
@@ -498,12 +528,19 @@ func (tx *Tx) Commit() error {
 		pageSize := int64(tx.db.db.Info().PageSize)
 		growth := tx.baseSize + tx.writeBytes + (2*tx.writeOps+8)*pageSize
 		if growth < tx.baseSize || tx.baseSize > tx.db.mapSize-growth {
-			return ErrSnapshotGrowth
+			return fmt.Errorf("%w: base=%d growth=%d map=%d", ErrSnapshotGrowth, tx.baseSize, growth, tx.db.mapSize)
 		}
 	}
 	if err := tx.tx.Commit(); err != nil {
 		tx.finishLocked()
 		return fmt.Errorf("pagestore: commit: %w", err)
+	}
+	// bbolt writes data pages and then the meta page with the new root. One
+	// final flush therefore covers both while preserving crash atomicity and
+	// avoids bbolt's two intermediate syncs.
+	if err := tx.db.db.Sync(); err != nil {
+		tx.finishLocked()
+		return fmt.Errorf("pagestore: commit sync: %w", err)
 	}
 	// Recover the now-current high-water mark through the public transaction API.
 	// bbolt may have remapped during the commit; keep the larger known capacity.

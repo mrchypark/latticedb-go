@@ -4,8 +4,11 @@ package pagestore
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"fmt"
+
+	bolt "go.etcd.io/bbolt"
 )
 
 // Has checks key presence without copying or caching the value.
@@ -18,8 +21,8 @@ func (tx *Tx) Has(bucket string, key []byte) (bool, error) {
 	if err := tx.check(); err != nil {
 		return false, err
 	}
-	b := tx.tx.Bucket([]byte(bucket))
-	return b != nil && b.Get(key) != nil, nil
+	_, found := tx.getLocked(bucket, key)
+	return found, nil
 }
 
 // GetBounded returns an owned value only when its stored size is within maxBytes.
@@ -43,18 +46,22 @@ func (tx *Tx) ReadBounded(bucket string, key []byte, maxBytes uint64, read func(
 	if err := tx.check(); err != nil {
 		return err
 	}
-	b := tx.tx.Bucket([]byte(bucket))
-	if b == nil {
-		return nil
-	}
-	value := b.Get(key)
-	if value == nil {
+	value, found := tx.getLocked(bucket, key)
+	if !found {
 		return nil
 	}
 	if uint64(len(value)) > maxBytes {
 		return fmt.Errorf("%w: bucket %q has %d bytes, limit is %d", ErrValueTooLarge, bucket, len(value), maxBytes)
 	}
 	return read(value)
+}
+
+// ReadBoundedU64 is ReadBounded with a big-endian uint64 key. It keeps the
+// fixed key on the caller's stack instead of allocating a slice at every read.
+func (tx *Tx) ReadBoundedU64(bucket string, id, maxBytes uint64, read func([]byte) error) error {
+	var key [8]byte
+	binary.BigEndian.PutUint64(key[:], id)
+	return tx.ReadBounded(bucket, key[:], maxBytes, read)
 }
 
 // GetBoundedWithCharge admits the value size before caching or cloning it.
@@ -68,12 +75,8 @@ func (tx *Tx) GetBoundedWithCharge(bucket string, key []byte, maxBytes uint64, c
 	if err := tx.check(); err != nil {
 		return nil, err
 	}
-	b := tx.tx.Bucket([]byte(bucket))
-	if b == nil {
-		return nil, nil
-	}
-	value := b.Get(key)
-	if value == nil {
+	value, found := tx.getLocked(bucket, key)
+	if !found {
 		return nil, nil
 	}
 	if uint64(len(value)) > maxBytes {
@@ -93,6 +96,36 @@ func (tx *Tx) GetBoundedWithCharge(bucket string, key []byte, maxBytes uint64, c
 		tx.db.cache.put(ck, value)
 	}
 	return bytes.Clone(value), nil
+}
+
+// getLocked reuses one cursor per read-only bucket. The caller holds tx.mu,
+// and the returned bytes stay valid only while the transaction remains open.
+func (tx *Tx) getLocked(bucket string, key []byte) ([]byte, bool) {
+	if tx.writable || len(key) == 0 {
+		b := tx.tx.Bucket([]byte(bucket))
+		if b == nil {
+			return nil, false
+		}
+		value := b.Get(key)
+		return value, value != nil
+	}
+	if tx.readCursors == nil {
+		tx.readCursors = make(map[string]*bolt.Cursor)
+	}
+	cursor := tx.readCursors[bucket]
+	if cursor == nil {
+		b := tx.tx.Bucket([]byte(bucket))
+		if b == nil {
+			return nil, false
+		}
+		cursor = b.Cursor()
+		tx.readCursors[bucket] = cursor
+	}
+	storedKey, value := cursor.Seek(key)
+	if !bytes.Equal(storedKey, key) {
+		return nil, false
+	}
+	return value, true
 }
 
 // ReadPairBounded reads two borrowed records under one lock. Their combined

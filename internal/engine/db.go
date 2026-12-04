@@ -4046,9 +4046,9 @@ func (tx *Tx) edgesByTypeView(nodeID uint64, outgoing bool, edgeType string, lim
 	}
 	var err error
 	if outgoing {
-		err = tx.graph.VisitOutgoing(context.Background(), nodeID, visit)
+		err = tx.graph.VisitOutgoingType(context.Background(), nodeID, edgeType, visit)
 	} else {
-		err = tx.graph.VisitIncoming(context.Background(), nodeID, visit)
+		err = tx.graph.VisitIncomingType(context.Background(), nodeID, edgeType, visit)
 	}
 	if err != nil {
 		return nil, err

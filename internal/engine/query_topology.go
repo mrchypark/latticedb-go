@@ -10,7 +10,7 @@ func (plan *queryPlan) idOnlyTraversalEligible(tx *Tx) bool {
 
 // Compute the immutable projection once, before publishing the cached plan.
 func (plan *queryPlan) idOnlyTraversalShape() bool {
-	if plan.mutates() || plan.union != nil || plan.next != nil || plan.withClause != nil || plan.unwindClause != nil || len(plan.inherited) != 0 || len(plan.inheritedSlots) != 0 || plan.skipExpr != nil || plan.limitExpr != nil || len(plan.matchWhereScopes) != 1 || plan.wherePredicate != nil || len(plan.whereClauses) != 1 || len(plan.matchPatterns) == 0 {
+	if plan.mutates() || plan.union != nil || plan.next != nil || plan.withClause != nil || plan.unwindClause != nil || len(plan.inherited) != 0 || len(plan.inheritedSlots) != 0 || plan.skipExpr != nil || plan.limitExpr != nil || len(plan.matchWhereScopes) != 1 || plan.wherePredicate != nil || len(plan.whereClauses) > 1 || len(plan.matchPatterns) == 0 {
 		return false
 	}
 	scope := plan.matchWhereScopes[0]
@@ -39,14 +39,16 @@ func (plan *queryPlan) idOnlyTraversalShape() bool {
 			return false
 		}
 		if i == 0 {
-			clause := plan.whereClauses[0]
-			if clause.Kind != whereBindingID || clause.Var != edge.Left.Var {
-				return false
-			}
-			switch clause.Expr.(type) {
-			case literalExpr, paramExpr:
-			default:
-				return false
+			if len(plan.whereClauses) == 1 {
+				clause := plan.whereClauses[0]
+				if clause.Kind != whereBindingID || clause.Var != edge.Left.Var {
+					return false
+				}
+				switch clause.Expr.(type) {
+				case literalExpr, paramExpr:
+				default:
+					return false
+				}
 			}
 			seen[edge.Left.Var] = true
 		}
