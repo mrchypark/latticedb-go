@@ -1,0 +1,338 @@
+--- a/internal/engine/app_metadata.go
++++ b/internal/engine/app_metadata.go
+@@ -3,0 +4 @@
++	"bytes"
+@@ -84,3 +85,9 @@
+-	keys := make([]string, 0, len(changes))
+-	for key := range changes {
+-		keys = append(keys, key)
++	// Pack owned bytes into bounded blocks instead of one allocation per key.
++	const blockLimit = 64 << 10
++	capacity := 0
++	for key, change := range changes {
++		capacity += min(len(key), blockLimit-capacity)
++		capacity += min(len(change.value), blockLimit-capacity)
++		if capacity == blockLimit {
++			break
++		}
+@@ -88,5 +95,11 @@
+-	slices.Sort(keys)
+-	result := make([]store.AppMetadataChange, 0, len(keys))
+-	for _, key := range keys {
+-		change := changes[key]
+-		result = append(result, store.AppMetadataChange{Key: []byte(key), Value: slices.Clone(change.value), Delete: change.delete})
++	var block []byte
++	take := func(size int) []byte {
++		if size == 0 {
++			return []byte{}
++		}
++		if cap(block)-len(block) < size {
++			block = make([]byte, 0, max(capacity, size))
++		}
++		start := len(block)
++		block = block[:start+size]
++		return block[start:len(block):len(block)]
+@@ -93,0 +107,12 @@
++	result := make([]store.AppMetadataChange, 0, len(changes))
++	for key, change := range changes {
++		ownedKey := take(len(key))
++		copy(ownedKey, key)
++		var ownedValue []byte
++		if change.value != nil {
++			ownedValue = take(len(change.value))
++			copy(ownedValue, change.value)
++		}
++		result = append(result, store.AppMetadataChange{Key: ownedKey, Value: ownedValue, Delete: change.delete})
++	}
++	slices.SortFunc(result, func(a, b store.AppMetadataChange) int { return bytes.Compare(a.Key, b.Key) })
+--- a/internal/store/app_metadata.go
++++ b/internal/store/app_metadata.go
+@@ -14 +14,3 @@
+-	buckets ShardMap[map[string][]byte]
++	// A fork copies these 256 map headers once. Writers then clone only the
++	// bucket they modify; values remain immutable and are shared by snapshots.
++	buckets [256]map[string][]byte
+@@ -23 +25 @@
+-	return &AppMetadata{buckets: metadata.buckets.Fork(), length: metadata.length}
++	return &AppMetadata{buckets: metadata.buckets, length: metadata.length}
+@@ -37 +39 @@
+-	value, ok := metadata.buckets.Get(hashString(key) & 255)[key]
++	value, ok := metadata.buckets[hashString(key)&255][key]
+@@ -58 +60 @@
+-		metadata.buckets.Delete(hash)
++		metadata.buckets[hash] = nil
+@@ -66,2 +68 @@
+-		metadata.buckets.CloneShardOnce(hash)
+-		bucket := maps.Clone(metadata.buckets.Get(hash))
++		bucket := maps.Clone(metadata.buckets[hash])
+@@ -71 +72 @@
+-		metadata.buckets.Set(hash, bucket)
++		metadata.buckets[hash] = bucket
+@@ -74 +75 @@
+-	return metadata.buckets.Get(hash)
++	return metadata.buckets[hash]
+@@ -82 +83 @@
+-		for _, bucket := range metadata.buckets.All() {
++		for _, bucket := range metadata.buckets {
+--- a/internal/store/page_metadata.go
++++ b/internal/store/page_metadata.go
+@@ -5,0 +6 @@
++	"encoding/binary"
+@@ -7,0 +9,3 @@
++	"io"
++
++	"github.com/mrchypark/latticedb-go/internal/pagestore"
+@@ -13,0 +18,3 @@
++	if remove {
++		return page.deleteMetadata(key)
++	}
+@@ -15 +22,6 @@
+-	old, err := page.Tx.Get(pageMetadataBucket, digest[:])
++	err := page.Tx.ReadBounded(pageMetadataBucket, digest[:], page.recordLimit(), func(data []byte) error {
++		return page.validateStoredMetadata(digest[:], data, key)
++	})
++	if errors.Is(err, pagestore.ErrValueTooLarge) {
++		return fmt.Errorf("%w: metadata record too large", ErrLoadResourceLimit)
++	}
+@@ -18,12 +29,0 @@
+-	}
+-	if old != nil {
+-		storedKey, _, err := page.decodeMetadata(digest[:], old)
+-		if err != nil {
+-			return err
+-		}
+-		if !bytes.Equal(storedKey, key) {
+-			return errors.New("metadata key hash collision")
+-		}
+-	}
+-	if remove {
+-		return page.Tx.Delete(pageMetadataBucket, digest[:])
+@@ -38 +38,70 @@
+-	return page.Tx.Put(pageMetadataBucket, digest[:], data)
++	// encodePageRecord returns a fresh buffer; transfer it directly to bbolt.
++	return page.Tx.PutOwned(pageMetadataBucket, digest[:], data)
++}
++
++// Keep the delete key out of PutOwned's retained-key path so the digest can
++// stay on the stack. DeleteChecked only uses it during its synchronous call.
++func (page *PageGraph) deleteMetadata(key []byte) error {
++	digest := sha256.Sum256(key)
++	err := page.Tx.DeleteChecked(pageMetadataBucket, digest[:], page.recordLimit(), func(data []byte) error {
++		return page.validateStoredMetadata(digest[:], data, key)
++	})
++	if errors.Is(err, pagestore.ErrValueTooLarge) {
++		return fmt.Errorf("%w: metadata record too large", ErrLoadResourceLimit)
++	}
++	return err
++}
++
++// validateStoredMetadata checks a borrowed bbolt value under the transaction
++// lock. It never retains or copies the stored key/value bytes.
++func (page *PageGraph) validateStoredMetadata(hash, data, expectedKey []byte) error {
++	maxBytes := page.recordLimit()
++	payload, err := decodePageRecordPayload(data, 6, maxBytes)
++	if err != nil {
++		return err
++	}
++	allocationLeft := multiplySaturated(maxBytes, 2)
++	storedKey, remaining, allocationLeft, err := readBorrowedMetadataBytes(payload, allocationLeft)
++	if err != nil {
++		return fmt.Errorf("decode metadata page: %w", err)
++	}
++	_, remaining, _, err = readBorrowedMetadataBytes(remaining, allocationLeft)
++	if err != nil {
++		return fmt.Errorf("decode metadata page: %w", err)
++	}
++	if len(remaining) != 0 {
++		return errors.New("decode metadata page: binary payload has trailing data")
++	}
++	digest := sha256.Sum256(storedKey)
++	if !bytes.Equal(digest[:], hash) {
++		return errors.New("metadata page key mismatch")
++	}
++	if !bytes.Equal(storedKey, expectedKey) {
++		return errors.New("metadata key hash collision")
++	}
++	return nil
++}
++
++// readBorrowedMetadataBytes implements binaryDecoder.bytes for a byte-backed
++// metadata record without constructing a decoder or copying the field.
++func readBorrowedMetadataBytes(data []byte, allocationLeft uint64) (value, remaining []byte, nextAllocationLeft uint64, err error) {
++	encoded, width := binary.Uvarint(data)
++	if width <= 0 {
++		_, err = binary.ReadUvarint(bytes.NewReader(data))
++		if errors.Is(err, io.EOF) {
++			err = io.ErrUnexpectedEOF
++		}
++		return nil, nil, allocationLeft, err
++	}
++	remaining = data[width:]
++	if encoded == 0 {
++		return nil, remaining, allocationLeft, nil
++	}
++	count := encoded - 1
++	if count > uint64(len(remaining)) || count > uint64(^uint(0)>>1) {
++		return nil, nil, allocationLeft, fmt.Errorf("%w: invalid binary collection length", ErrLoadResourceLimit)
++	}
++	if count > allocationLeft {
++		return nil, nil, allocationLeft, fmt.Errorf("%w: binary decoded allocation exceeds limit", ErrLoadResourceLimit)
++	}
++	return remaining[:int(count)], remaining[int(count):], allocationLeft - count, nil
+--- a/internal/store/recovery.go
++++ b/internal/store/recovery.go
+@@ -3190,0 +3191,10 @@
++	return buildPersistedDeltaWithMetadataOwnership(graph, nextNodeID, nextEdgeID, commitID, changes, true)
++}
++
++// Page commits encode the delta synchronously before returning to their caller.
++// Their private temporary may borrow metadata bytes; general WAL deltas own them.
++func buildPersistedPageDelta(graph *GraphState, nextNodeID, nextEdgeID, commitID uint64, changes GraphDelta) (persistedDelta, error) {
++	return buildPersistedDeltaWithMetadataOwnership(graph, nextNodeID, nextEdgeID, commitID, changes, false)
++}
++
++func buildPersistedDeltaWithMetadataOwnership(graph *GraphState, nextNodeID, nextEdgeID, commitID uint64, changes GraphDelta, ownMetadata bool) (persistedDelta, error) {
+@@ -3266 +3276,3 @@
+-	seenMetadata := make(map[string]struct{}, len(changes.AppMetadata))
++	if len(changes.AppMetadata) != 0 {
++		delta.AppMetadata = make([]persistedAppMetadataChange, 0, len(changes.AppMetadata))
++	}
+@@ -3271,6 +3283,5 @@
+-		key := string(change.Key)
+-		if _, exists := seenMetadata[key]; exists {
+-			return persistedDelta{}, errors.New("duplicate application metadata change")
+-		}
+-		seenMetadata[key] = struct{}{}
+-		delta.AppMetadata = append(delta.AppMetadata, persistedAppMetadataChange{Key: slices.Clone(change.Key), Value: slices.Clone(change.Value), Delete: change.Delete})
++		key, value := change.Key, change.Value
++		if ownMetadata {
++			key, value = slices.Clone(key), slices.Clone(value)
++		}
++		delta.AppMetadata = append(delta.AppMetadata, persistedAppMetadataChange{Key: key, Value: value, Delete: change.Delete})
+@@ -3280,0 +3292,5 @@
++	for i := 1; i < len(delta.AppMetadata); i++ {
++		if bytes.Equal(delta.AppMetadata[i-1].Key, delta.AppMetadata[i].Key) {
++			return persistedDelta{}, errors.New("duplicate application metadata change")
++		}
++	}
+--- a/internal/store/page_commit.go
++++ b/internal/store/page_commit.go
+@@ -3,0 +4 @@
++	"bytes"
+@@ -40 +41 @@
+-	persisted, err := buildPersistedDelta(graph, nextNodeID, nextEdgeID, commitID, delta)
++	persisted, err := buildPersistedPageDelta(graph, nextNodeID, nextEdgeID, commitID, delta)
+@@ -48,4 +49,10 @@
+-	payload, err := encodeBinaryWALPayload(walPayload{Kind: kind, Delta: &persisted})
+-	if err != nil {
+-		return catalog, nil, err
+-	}
++	// Reserve the header in the same owned buffer as the payload. Filling it
++	// after encoding avoids copying the complete payload into a second frame.
++	var output bytes.Buffer
++	var prefix [walHeaderSize]byte
++	output.Write(prefix[:])
++	if err := writeBinaryWALPayload(&output, walPayload{Kind: kind, Delta: &persisted}); err != nil {
++		return catalog, nil, err
++	}
++	frame := output.Bytes()
++	payload := frame[walHeaderSize:]
+@@ -60 +67 @@
+-	frame := append(header[:], payload...)
++	copy(frame, header[:])
+--- /dev/null
++++ b/internal/pagestore/delete_checked.go
+@@ -0,0 +1,83 @@
++//go:build aix || android || darwin || dragonfly || freebsd || illumos || linux || netbsd || openbsd || solaris || windows
++
++package pagestore
++
++import (
++	"bytes"
++	"errors"
++	"fmt"
++
++	bolt "go.etcd.io/bbolt"
++)
++
++// DeleteChecked validates a present value without copying it, then deletes its
++// exact key. check runs while the transaction lock is held and must not retain
++// value or call methods on tx.
++func (tx *Tx) DeleteChecked(bucket string, key []byte, maxBytes uint64, check func(value []byte) error) error {
++	if tx == nil {
++		return ErrClosed
++	}
++	if check == nil {
++		return errors.New("pagestore: nil checked delete callback")
++	}
++	tx.mu.Lock()
++	defer tx.mu.Unlock()
++	if err := tx.check(); err != nil {
++		return err
++	}
++
++	b := tx.tx.Bucket([]byte(bucket))
++	var cursor *bolt.Cursor
++	var cursorKey, old []byte
++	exact := false
++	if b != nil {
++		if tx.pairCursor == nil || tx.pairBucket != bucket {
++			tx.pairCursor, tx.pairBucket = b.Cursor(), bucket
++		}
++		// Seek rebuilds its path from the current root after every mutation.
++		// Share the existing transaction cursor cache and retain its stack.
++		cursor = tx.pairCursor
++		cursorKey, old = cursor.Seek(key)
++		exact = cursorKey != nil && bytes.Equal(cursorKey, key)
++		if !exact {
++			old = nil
++		}
++		if exact && old != nil {
++			if uint64(len(old)) > maxBytes {
++				return fmt.Errorf("%w: bucket %q has %d bytes, limit is %d", ErrValueTooLarge, bucket, len(old), maxBytes)
++			}
++			if err := check(old); err != nil {
++				return err
++			}
++		}
++	}
++	if !tx.writable {
++		return ErrReadOnly
++	}
++	if b == nil {
++		return nil
++	}
++	if tx.writeBudgetSet {
++		work := tx.mutationWork(bucket, key, nil)
++		if tx.savepoint != nil {
++			work = addWriteWork(work, tx.mutationWork(bucket, key, old))
++		}
++		if err := tx.reserveWriteWork(work); err != nil {
++			return err
++		}
++	}
++	if tx.savepoint != nil {
++		if err := tx.savepoint.record(bucket, key); err != nil {
++			return err
++		}
++	}
++	if exact {
++		// The cursor is positioned by the one lookup above; never delete Seek's
++		// next key when the requested key is missing.
++		if err := cursor.Delete(); err != nil {
++			return fmt.Errorf("pagestore: delete from bucket %q: %w", bucket, err)
++		}
++	}
++	tx.writeOps++
++	return nil
++}
+--- /dev/null
++++ b/internal/pagestore/delete_checked_unsupported.go
+@@ -0,0 +1,7 @@
++//go:build !aix && !android && !darwin && !dragonfly && !freebsd && !illumos && !linux && !netbsd && !openbsd && !solaris && !windows
++
++package pagestore
++
++func (*Tx) DeleteChecked(string, []byte, uint64, func([]byte) error) error {
++	return ErrUnsupportedPlatform
++}

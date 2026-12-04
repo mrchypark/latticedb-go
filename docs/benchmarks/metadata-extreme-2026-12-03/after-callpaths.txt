@@ -1,0 +1,38 @@
+File: after.test
+Type: alloc_objects
+Time: 2026-12-04 02:23:22 KST
+Showing nodes accounting for 39808, 100% of 39808 total
+----------------------------------------------------------+-------------
+      flat  flat%   sum%        cum   cum%   calls calls% + context
+----------------------------------------------------------+-------------
+                                             18846   100% |   github.com/mrchypark/latticedb-go/internal/store.(*PageGraph).pageCommit
+      2305  5.79%  5.79%      18846 47.34%                | github.com/mrchypark/latticedb-go/internal/store.(*PageGraph).PutMetadata
+                                              9220 48.92% |   github.com/mrchypark/latticedb-go/internal/store.encodePageRecord
+                                              4639 24.62% |   github.com/mrchypark/latticedb-go/internal/pagestore.(*Tx).PutOwned (inline)
+                                              2305 12.23% |   github.com/mrchypark/latticedb-go/internal/pagestore.(*Tx).ReadBounded
+                                               377  2.00% |   github.com/mrchypark/latticedb-go/internal/store.(*PageGraph).deleteMetadata
+----------------------------------------------------------+-------------
+                                                 5   100% |   github.com/mrchypark/latticedb-go/internal/engine.persistedAppMetadataChanges (inline)
+         5 0.013%  5.80%          5 0.013%                | github.com/mrchypark/latticedb-go/internal/engine.persistedAppMetadataChanges.func1
+----------------------------------------------------------+-------------
+                                                 7   100% |   github.com/mrchypark/latticedb-go/internal/engine.(*Tx).preparePageCommit
+         2 0.005%  5.81%          7 0.018%                | github.com/mrchypark/latticedb-go/internal/engine.persistedAppMetadataChanges
+                                                 5 71.43% |   github.com/mrchypark/latticedb-go/internal/engine.persistedAppMetadataChanges.func1 (inline)
+----------------------------------------------------------+-------------
+                                                 2   100% |   github.com/mrchypark/latticedb-go/internal/store.buildPersistedPageDelta
+         2 0.005%  5.81%          2 0.005%                | github.com/mrchypark/latticedb-go/internal/store.buildPersistedDeltaWithMetadataOwnership
+----------------------------------------------------------+-------------
+                                               377   100% |   github.com/mrchypark/latticedb-go/internal/store.(*PageGraph).deleteMetadata
+         0     0%  5.81%        377  0.95%                | github.com/mrchypark/latticedb-go/internal/pagestore.(*Tx).DeleteChecked
+                                               373 98.94% |   go.etcd.io/bbolt.(*Cursor).Delete
+                                                 3   0.8% |   go.etcd.io/bbolt.(*Cursor).Seek
+                                                 1  0.27% |   go.etcd.io/bbolt.(*Bucket).Cursor (inline)
+----------------------------------------------------------+-------------
+                                              2305   100% |   github.com/mrchypark/latticedb-go/internal/store.encodePageRecordCapacity
+         0     0%  5.81%       2305  5.79%                | github.com/mrchypark/latticedb-go/internal/store.(*PageGraph).PutMetadata.func2
+                                              2305   100% |   github.com/mrchypark/latticedb-go/internal/store.(*binaryEncoder).bytes
+----------------------------------------------------------+-------------
+                                               377   100% |   github.com/mrchypark/latticedb-go/internal/store.(*PageGraph).PutMetadata
+         0     0%  5.81%        377  0.95%                | github.com/mrchypark/latticedb-go/internal/store.(*PageGraph).deleteMetadata
+                                               377   100% |   github.com/mrchypark/latticedb-go/internal/pagestore.(*Tx).DeleteChecked
+----------------------------------------------------------+-------------

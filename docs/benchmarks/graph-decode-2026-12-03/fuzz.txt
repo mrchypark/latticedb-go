@@ -1,0 +1,8 @@
+fuzz: elapsed: 0s, gathering baseline coverage: 0/80 completed
+fuzz: elapsed: 1s, gathering baseline coverage: 80/80 completed, now fuzzing with 1 workers
+fuzz: elapsed: 3s, execs: 5074 (1690/sec), new interesting: 1 (total: 81)
+fuzz: elapsed: 6s, execs: 5074 (0/sec), new interesting: 1 (total: 81)
+fuzz: elapsed: 9s, execs: 5074 (0/sec), new interesting: 1 (total: 81)
+fuzz: elapsed: 11s, execs: 5074 (0/sec), new interesting: 1 (total: 81)
+PASS
+ok  	github.com/mrchypark/latticedb-go/internal/store	11.456s

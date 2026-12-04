@@ -249,25 +249,21 @@ func (tx *Tx) put(bucket string, key, value []byte, owned bool) error {
 		return bolt.ErrValueTooLarge
 	}
 	b := tx.tx.Bucket([]byte(bucket))
-	var before []byte
-	if b != nil {
-		before = b.Get(key)
-	}
-	work := tx.mutationWork(bucket, key, value)
-	if b == nil {
-		work = addWriteWork(work, tx.bucketWork(bucket))
-	}
-	if tx.savepoint != nil {
+	if tx.writeBudgetSet {
+		work := tx.mutationWork(bucket, key, value)
 		if b == nil {
 			work = addWriteWork(work, tx.bucketWork(bucket))
-		} else if before != nil {
-			work = addWriteWork(work, tx.mutationWork(bucket, key, before))
-		} else {
-			work = addWriteWork(work, tx.mutationWork(bucket, key, nil))
 		}
-	}
-	if err := tx.reserveWriteWork(work); err != nil {
-		return err
+		if tx.savepoint != nil {
+			if b == nil {
+				work = addWriteWork(work, tx.bucketWork(bucket))
+			} else {
+				work = addWriteWork(work, tx.mutationWork(bucket, key, b.Get(key)))
+			}
+		}
+		if err := tx.reserveWriteWork(work); err != nil {
+			return err
+		}
 	}
 	if tx.savepoint != nil {
 		if err := tx.savepoint.record(bucket, key); err != nil {
@@ -315,17 +311,14 @@ func (tx *Tx) Delete(bucket string, key []byte) error {
 	if b == nil {
 		return nil
 	}
-	before := b.Get(key)
-	work := tx.mutationWork(bucket, key, nil)
-	if tx.savepoint != nil {
-		if before != nil {
-			work = addWriteWork(work, tx.mutationWork(bucket, key, before))
-		} else {
-			work = addWriteWork(work, tx.mutationWork(bucket, key, nil))
+	if tx.writeBudgetSet {
+		work := tx.mutationWork(bucket, key, nil)
+		if tx.savepoint != nil {
+			work = addWriteWork(work, tx.mutationWork(bucket, key, b.Get(key)))
 		}
-	}
-	if err := tx.reserveWriteWork(work); err != nil {
-		return err
+		if err := tx.reserveWriteWork(work); err != nil {
+			return err
+		}
 	}
 	if tx.savepoint != nil {
 		if err := tx.savepoint.record(bucket, key); err != nil {

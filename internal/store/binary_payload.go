@@ -360,6 +360,16 @@ func (d *binaryDecoder) str() string {
 	if !d.reserve(size, 2) {
 		return ""
 	}
+	if d.data != nil {
+		data := (*d.data)[:int(size)]
+		*d.data = (*d.data)[int(size):]
+		d.remaining -= size
+		if !utf8.Valid(data) {
+			d.err = errors.New("invalid UTF-8 in binary string")
+			return ""
+		}
+		return string(data) // Own the string without an intermediate byte buffer.
+	}
 	data := make([]byte, int(size))
 	d.read(data)
 	if d.err == nil && !utf8.Valid(data) {

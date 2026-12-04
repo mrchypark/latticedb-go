@@ -93,3 +93,36 @@ func TestCloneGraphStateDeepClonesAppMetadata(t *testing.T) {
 		t.Fatalf("deep clone shared metadata bytes: %q", got)
 	}
 }
+
+// BenchmarkAppMetadataFork256BucketsWrite measures the copy-on-write cost of
+// one update after a generation has entries in every metadata bucket.
+func BenchmarkAppMetadataFork256BucketsWrite(b *testing.B) {
+	var base AppMetadata
+	seen := [256]bool{}
+	for i := 0; ; i++ {
+		key := fmt.Sprintf("bucket/%d", i)
+		bucket := uint8(hashString(key))
+		if seen[bucket] {
+			continue
+		}
+		base.Set(key, []byte("seed"))
+		seen[bucket] = true
+		complete := true
+		for _, found := range seen {
+			if !found {
+				complete = false
+				break
+			}
+		}
+		if complete {
+			break
+		}
+	}
+	value := []byte("replacement")
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		child := base.Fork()
+		child.Set("write-target", value)
+	}
+}

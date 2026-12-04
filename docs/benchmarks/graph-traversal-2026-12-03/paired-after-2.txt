@@ -1,0 +1,7 @@
+goos: darwin
+goarch: arm64
+pkg: github.com/mrchypark/latticedb-go
+cpu: Apple M3
+BenchmarkGraphTraversalDisk/two_hop-2         	       5	 172000092 ns/op	53073281 B/op	 1169943 allocs/op
+BenchmarkGraphTraversalDisk/anchored_two_hop-2         	       5	 137113067 ns/op	49849668 B/op	 1150191 allocs/op
+PASS

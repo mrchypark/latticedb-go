@@ -37,22 +37,6 @@ const (
 	orderedPageCommitted
 )
 
-// commitOrderedPages runs each child once. The caller must finish the parent
-// after this returns. Unsettled results share the returned group error.
-func (tx *Tx) commitOrderedPages(ctx context.Context, callbacks []func(*Tx) error, savepointLimit uint64) ([]orderedPageResult, error) {
-	return tx.commitOrderedPagesWithRejectionPolicy(ctx, callbacks, savepointLimit, false)
-}
-
-// commitOrderedPagesWithRejectionPolicy optionally aborts the physical group
-// before another callback can run after a logical rejection.
-func (tx *Tx) commitOrderedPagesWithRejectionPolicy(ctx context.Context, callbacks []func(*Tx) error, savepointLimit uint64, stopOnRejection bool) (results []orderedPageResult, groupErr error) {
-	items := make([]OrderedUpdateItem, len(callbacks))
-	for i, callback := range callbacks {
-		items[i].Apply = callback
-	}
-	return tx.commitOrderedPageItems(ctx, items, savepointLimit, stopOnRejection, false)
-}
-
 func (tx *Tx) commitOrderedPageItems(ctx context.Context, items []OrderedUpdateItem, savepointLimit uint64, stopOnRejection, itemAPI bool) (results []orderedPageResult, groupErr error) {
 	results = make([]orderedPageResult, len(items))
 	if tx == nil || tx.closed || tx.changes == nil {

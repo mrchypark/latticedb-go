@@ -1,0 +1,7 @@
+nodes=8 persisted_path=/tmp/latticedb-graph-20261203/zig-final-smoke.db
+GRAPH_DISK_V1 name=one_hop rows=7 repeat=1 elapsed_ns=11667
+GRAPH_DISK_V1 name=one_hop rows=7 repeat=2 elapsed_ns=4750
+GRAPH_DISK_V1 name=one_hop rows=7 repeat=3 elapsed_ns=2584
+GRAPH_DISK_V1 name=two_hop rows=6 repeat=1 elapsed_ns=5666
+GRAPH_DISK_V1 name=two_hop rows=6 repeat=2 elapsed_ns=4250
+GRAPH_DISK_V1 name=two_hop rows=6 repeat=3 elapsed_ns=4167

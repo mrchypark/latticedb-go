@@ -1,0 +1,58 @@
+goos: darwin
+goarch: arm64
+pkg: github.com/mrchypark/latticedb-go
+cpu: Apple M3
+BenchmarkGraphTraversalPropertiesDisk/anchored_one_hop-2         	    1000	     10415 ns/op	     10844 cpu-ns/op	    4585 B/op	     102 allocs/op
+BenchmarkGraphTraversalPropertiesDisk/anchored_one_hop-2         	    1000	     11808 ns/op	     11386 cpu-ns/op	    4584 B/op	     102 allocs/op
+BenchmarkGraphTraversalPropertiesDisk/anchored_one_hop-2         	    1000	     11694 ns/op	     11320 cpu-ns/op	    4584 B/op	     102 allocs/op
+BenchmarkGraphTraversalPropertiesDisk/anchored_two_hop-2         	    1000	     17167 ns/op	     17130 cpu-ns/op	    7338 B/op	     164 allocs/op
+BenchmarkGraphTraversalPropertiesDisk/anchored_two_hop-2         	    1000	     18826 ns/op	     18204 cpu-ns/op	    7337 B/op	     164 allocs/op
+BenchmarkGraphTraversalPropertiesDisk/anchored_two_hop-2         	    1000	     17616 ns/op	     17655 cpu-ns/op	    7337 B/op	     164 allocs/op
+BenchmarkGraphTraversalPropertiesDisk/anchored_one_hop_ordered-2 	    1000	     10260 ns/op	     10846 cpu-ns/op	    4777 B/op	     109 allocs/op
+BenchmarkGraphTraversalPropertiesDisk/anchored_one_hop_ordered-2 	    1000	     12322 ns/op	     11939 cpu-ns/op	    4776 B/op	     109 allocs/op
+BenchmarkGraphTraversalPropertiesDisk/anchored_one_hop_ordered-2 	    1000	     13921 ns/op	     11439 cpu-ns/op	    4776 B/op	     109 allocs/op
+BenchmarkGraphTraversalPropertiesDisk/anchored_two_hop_ordered-2 	    1000	     20925 ns/op	     18395 cpu-ns/op	    7530 B/op	     171 allocs/op
+BenchmarkGraphTraversalPropertiesDisk/anchored_two_hop_ordered-2 	    1000	     22277 ns/op	     18764 cpu-ns/op	    7529 B/op	     171 allocs/op
+BenchmarkGraphTraversalPropertiesDisk/anchored_two_hop_ordered-2 	    1000	     28366 ns/op	     19910 cpu-ns/op	    7530 B/op	     171 allocs/op
+BenchmarkGraphTraversalLargePropertiesDisk/anchored_one_hop-2    	    1000	     31753 ns/op	     25210 cpu-ns/op	   12907 B/op	     108 allocs/op
+BenchmarkGraphTraversalLargePropertiesDisk/anchored_one_hop-2    	    1000	     21318 ns/op	     20327 cpu-ns/op	   12907 B/op	     108 allocs/op
+BenchmarkGraphTraversalLargePropertiesDisk/anchored_one_hop-2    	    1000	     23790 ns/op	     19295 cpu-ns/op	   12906 B/op	     108 allocs/op
+BenchmarkGraphTraversalLargePropertiesDisk/anchored_two_hop-2    	    1000	     34295 ns/op	     31463 cpu-ns/op	   19837 B/op	     174 allocs/op
+BenchmarkGraphTraversalLargePropertiesDisk/anchored_two_hop-2    	    1000	     24780 ns/op	     26119 cpu-ns/op	   19836 B/op	     174 allocs/op
+BenchmarkGraphTraversalLargePropertiesDisk/anchored_two_hop-2    	    1000	     26612 ns/op	     27409 cpu-ns/op	   19836 B/op	     174 allocs/op
+BenchmarkGraphTraversalLargePropertiesDisk/anchored_one_hop_ordered-2         	    1000	     23544 ns/op	     18682 cpu-ns/op	   13098 B/op	     115 allocs/op
+BenchmarkGraphTraversalLargePropertiesDisk/anchored_one_hop_ordered-2         	    1000	     18609 ns/op	     17394 cpu-ns/op	   13098 B/op	     115 allocs/op
+BenchmarkGraphTraversalLargePropertiesDisk/anchored_one_hop_ordered-2         	    1000	     18070 ns/op	     17726 cpu-ns/op	   13098 B/op	     115 allocs/op
+BenchmarkGraphTraversalLargePropertiesDisk/anchored_two_hop_ordered-2         	    1000	     25222 ns/op	     25991 cpu-ns/op	   20028 B/op	     181 allocs/op
+BenchmarkGraphTraversalLargePropertiesDisk/anchored_two_hop_ordered-2         	    1000	     31233 ns/op	     25586 cpu-ns/op	   20028 B/op	     181 allocs/op
+BenchmarkGraphTraversalLargePropertiesDisk/anchored_two_hop_ordered-2         	    1000	     33807 ns/op	     29807 cpu-ns/op	   20028 B/op	     181 allocs/op
+PASS
+goos: darwin
+goarch: arm64
+pkg: github.com/mrchypark/latticedb-go
+cpu: Apple M3
+BenchmarkGraphTraversalPropertiesDisk/anchored_one_hop-2         	    1000	    130539 ns/op	     13204 cpu-ns/op	    4585 B/op	     102 allocs/op
+BenchmarkGraphTraversalPropertiesDisk/anchored_one_hop-2         	    1000	     68633 ns/op	     12185 cpu-ns/op	    4584 B/op	     102 allocs/op
+BenchmarkGraphTraversalPropertiesDisk/anchored_one_hop-2         	    1000	     90396 ns/op	     12971 cpu-ns/op	    4584 B/op	     102 allocs/op
+BenchmarkGraphTraversalPropertiesDisk/anchored_two_hop-2         	    1000	    240090 ns/op	     22947 cpu-ns/op	    7337 B/op	     164 allocs/op
+BenchmarkGraphTraversalPropertiesDisk/anchored_two_hop-2         	    1000	    114825 ns/op	     20512 cpu-ns/op	    7337 B/op	     164 allocs/op
+BenchmarkGraphTraversalPropertiesDisk/anchored_two_hop-2         	    1000	     98569 ns/op	     20097 cpu-ns/op	    7338 B/op	     164 allocs/op
+BenchmarkGraphTraversalPropertiesDisk/anchored_one_hop_ordered-2 	    1000	     42979 ns/op	     11816 cpu-ns/op	    4776 B/op	     109 allocs/op
+BenchmarkGraphTraversalPropertiesDisk/anchored_one_hop_ordered-2 	    1000	     65411 ns/op	     13464 cpu-ns/op	    4776 B/op	     109 allocs/op
+BenchmarkGraphTraversalPropertiesDisk/anchored_one_hop_ordered-2 	    1000	     67752 ns/op	     13847 cpu-ns/op	    4776 B/op	     109 allocs/op
+BenchmarkGraphTraversalPropertiesDisk/anchored_two_hop_ordered-2 	    1000	     75940 ns/op	     20564 cpu-ns/op	    7529 B/op	     171 allocs/op
+BenchmarkGraphTraversalPropertiesDisk/anchored_two_hop_ordered-2 	    1000	    248218 ns/op	     27438 cpu-ns/op	    7530 B/op	     171 allocs/op
+BenchmarkGraphTraversalPropertiesDisk/anchored_two_hop_ordered-2 	    1000	    115963 ns/op	     19459 cpu-ns/op	    7530 B/op	     171 allocs/op
+BenchmarkGraphTraversalLargePropertiesDisk/anchored_one_hop-2    	    1000	    387252 ns/op	     27990 cpu-ns/op	   12907 B/op	     108 allocs/op
+BenchmarkGraphTraversalLargePropertiesDisk/anchored_one_hop-2    	    1000	    648419 ns/op	     30700 cpu-ns/op	   12907 B/op	     108 allocs/op
+BenchmarkGraphTraversalLargePropertiesDisk/anchored_one_hop-2    	    1000	    936132 ns/op	     28531 cpu-ns/op	   12908 B/op	     108 allocs/op
+BenchmarkGraphTraversalLargePropertiesDisk/anchored_two_hop-2    	    1000	   1072599 ns/op	     39771 cpu-ns/op	   19838 B/op	     174 allocs/op
+BenchmarkGraphTraversalLargePropertiesDisk/anchored_two_hop-2    	    1000	    939673 ns/op	     59079 cpu-ns/op	   19838 B/op	     174 allocs/op
+BenchmarkGraphTraversalLargePropertiesDisk/anchored_two_hop-2    	    1000	    929242 ns/op	     47888 cpu-ns/op	   19837 B/op	     174 allocs/op
+BenchmarkGraphTraversalLargePropertiesDisk/anchored_one_hop_ordered-2         	    1000	    482790 ns/op	     27535 cpu-ns/op	   13099 B/op	     115 allocs/op
+BenchmarkGraphTraversalLargePropertiesDisk/anchored_one_hop_ordered-2         	    1000	    550378 ns/op	     22792 cpu-ns/op	   13099 B/op	     115 allocs/op
+BenchmarkGraphTraversalLargePropertiesDisk/anchored_one_hop_ordered-2         	    1000	    743183 ns/op	     24589 cpu-ns/op	   13099 B/op	     115 allocs/op
+BenchmarkGraphTraversalLargePropertiesDisk/anchored_two_hop_ordered-2         	    1000	    662820 ns/op	     37314 cpu-ns/op	   20028 B/op	     181 allocs/op
+BenchmarkGraphTraversalLargePropertiesDisk/anchored_two_hop_ordered-2         	    1000	   1199875 ns/op	     55163 cpu-ns/op	   20028 B/op	     181 allocs/op
+BenchmarkGraphTraversalLargePropertiesDisk/anchored_two_hop_ordered-2         	    1000	   1168994 ns/op	     62681 cpu-ns/op	   20030 B/op	     181 allocs/op
+PASS

@@ -1,0 +1,37 @@
+{
+  "date": "2026-12-03",
+  "timezone": "Asia/Seoul",
+  "issue": "https://github.com/mrchypark/latticedb-go/issues/278",
+  "base_commit": "d45ed5e9f9f4f93291fcd5ff409099b1e5df3d7c",
+  "go": "1.27.4",
+  "bbolt": "1.5.0",
+  "goos": "darwin",
+  "goarch": "arm64",
+  "gomaxprocs": 2,
+  "page_size": 4096,
+  "slots": 256,
+  "gap": [
+    1,
+    8
+  ],
+  "batch": [
+    1,
+    8
+  ],
+  "payload_bytes": 64,
+  "samples_per_variant": 10,
+  "iterations_per_sample": 1,
+  "sync": "unchanged defaults",
+  "source_sha256": {
+    "internal/pagestore/pagestore.go": "c2a938d79f4a13350c0293e0335af04fcd5bed96c09341868fd131714a488697",
+    "internal/pagestore/mutation_lookup_test.go": "0f077792e7729b9afcda44f0a8d955ffcbd8d43ea71c4b4592367688a5bc0f5a",
+    "internal/engine/app_metadata_delete_benchmark_test.go": "aee570a717dc697e726ba87648220ca484a9692aa0a137eec38df2eddf609073",
+    "internal/engine/app_metadata_delete_regression_test.go": "4ca7138a13e866c5974f91454431e17a262b39bfe20d9911859a6cfaf1033d2a"
+  },
+  "before_pagestore_sha256": "26ab0f99376edba82803c2faf58b891203d008747c51dfdb131b1f65a15a071a",
+  "binary_sha256": {
+    "before-4k.test": "663f8a041494accdb4e60bca0342be6f3019c8593dc772aaf757284559d01588",
+    "after-4k.test": "690b56c473ffb9d2b10ea86fb46cf7d185b72fa891df655ab8298a6c4e195a5e"
+  },
+  "worktree_changes": true
+}

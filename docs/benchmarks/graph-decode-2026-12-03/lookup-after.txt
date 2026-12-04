@@ -1,0 +1,16 @@
+goos: darwin
+goarch: arm64
+pkg: github.com/mrchypark/latticedb-go
+cpu: Apple M3
+BenchmarkReadLookupCPU-2   	    3000	      1672 ns/op	      1677 cpu-ns/op	    1192 B/op	      25 allocs/op
+BenchmarkReadLookupCPU-2   	    3000	     14871 ns/op	      2361 cpu-ns/op	    1192 B/op	      25 allocs/op
+BenchmarkReadLookupCPU-2   	    3000	      3390 ns/op	      1967 cpu-ns/op	    1192 B/op	      25 allocs/op
+PASS
+goos: darwin
+goarch: arm64
+pkg: github.com/mrchypark/latticedb-go
+cpu: Apple M3
+BenchmarkReadLookupCPU-2   	    3000	      7270 ns/op	      2539 cpu-ns/op	    1192 B/op	      25 allocs/op
+BenchmarkReadLookupCPU-2   	    3000	      7642 ns/op	      2459 cpu-ns/op	    1192 B/op	      25 allocs/op
+BenchmarkReadLookupCPU-2   	    3000	     51749 ns/op	      3531 cpu-ns/op	    1192 B/op	      25 allocs/op
+PASS

@@ -1,0 +1,12 @@
+--- FAIL: TestMutationsWithoutSavepointAvoidRedundantLookup (0.09s)
+    --- FAIL: TestMutationsWithoutSavepointAvoidRedundantLookup/budget_false/delete_false (0.04s)
+        mutation_lookup_test.go:58: wrapper created 2 cursors, native mutation 1; redundant before-value lookup
+    --- FAIL: TestMutationsWithoutSavepointAvoidRedundantLookup/budget_false/delete_true (0.02s)
+        mutation_lookup_test.go:58: wrapper created 2 cursors, native mutation 1; redundant before-value lookup
+    --- FAIL: TestMutationsWithoutSavepointAvoidRedundantLookup/budget_true/delete_false (0.01s)
+        mutation_lookup_test.go:58: wrapper created 2 cursors, native mutation 1; redundant before-value lookup
+    --- FAIL: TestMutationsWithoutSavepointAvoidRedundantLookup/budget_true/delete_true (0.02s)
+        mutation_lookup_test.go:58: wrapper created 2 cursors, native mutation 1; redundant before-value lookup
+FAIL
+FAIL	github.com/mrchypark/latticedb-go/internal/pagestore	0.487s
+FAIL

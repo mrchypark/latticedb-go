@@ -11,7 +11,9 @@ import (
 // ponytail: 256 buckets avoid a map per key; repartition if individual bucket
 // copies become expensive for much larger or skewed metadata sets.
 type AppMetadata struct {
-	buckets ShardMap[map[string][]byte]
+	// A fork copies these 256 map headers once. Writers then clone only the
+	// bucket they modify; values remain immutable and are shared by snapshots.
+	buckets [256]map[string][]byte
 	length  int
 	cloned  [4]uint64
 }
@@ -20,7 +22,7 @@ func (metadata *AppMetadata) Fork() *AppMetadata {
 	if metadata == nil {
 		return new(AppMetadata)
 	}
-	return &AppMetadata{buckets: metadata.buckets.Fork(), length: metadata.length}
+	return &AppMetadata{buckets: metadata.buckets, length: metadata.length}
 }
 
 func (metadata *AppMetadata) Len() int {
@@ -34,7 +36,7 @@ func (metadata *AppMetadata) Get(key string) ([]byte, bool) {
 	if metadata == nil {
 		return nil, false
 	}
-	value, ok := metadata.buckets.Get(hashString(key) & 255)[key]
+	value, ok := metadata.buckets[hashString(key)&255][key]
 	return value, ok
 }
 
@@ -55,7 +57,7 @@ func (metadata *AppMetadata) Delete(key string) {
 	delete(bucket, key)
 	metadata.length--
 	if len(bucket) == 0 {
-		metadata.buckets.Delete(hash)
+		metadata.buckets[hash] = nil
 		metadata.cloned[hash/64] &^= uint64(1) << (hash % 64)
 	}
 }
@@ -63,15 +65,14 @@ func (metadata *AppMetadata) Delete(key string) {
 func (metadata *AppMetadata) writableBucket(hash uint64) map[string][]byte {
 	word, bit := hash/64, uint64(1)<<(hash%64)
 	if metadata.cloned[word]&bit == 0 {
-		metadata.buckets.CloneShardOnce(hash)
-		bucket := maps.Clone(metadata.buckets.Get(hash))
+		bucket := maps.Clone(metadata.buckets[hash])
 		if bucket == nil {
 			bucket = make(map[string][]byte)
 		}
-		metadata.buckets.Set(hash, bucket)
+		metadata.buckets[hash] = bucket
 		metadata.cloned[word] |= bit
 	}
-	return metadata.buckets.Get(hash)
+	return metadata.buckets[hash]
 }
 
 func (metadata *AppMetadata) All() iter.Seq2[string, []byte] {
@@ -79,7 +80,7 @@ func (metadata *AppMetadata) All() iter.Seq2[string, []byte] {
 		if metadata == nil {
 			return
 		}
-		for _, bucket := range metadata.buckets.All() {
+		for _, bucket := range metadata.buckets {
 			for key, value := range bucket {
 				if !yield(key, value) {
 					return

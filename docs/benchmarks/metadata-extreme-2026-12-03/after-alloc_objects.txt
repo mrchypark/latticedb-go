@@ -1,0 +1,98 @@
+File: after.test
+Type: alloc_objects
+Time: 2026-12-04 02:23:22 KST
+Showing nodes accounting for 37681, 94.66% of 39808 total
+Dropped 368 nodes (cum <= 199)
+      flat  flat%   sum%        cum   cum%
+      4733 11.89% 11.89%       4733 11.89%  go.etcd.io/bbolt.(*Cursor).search
+      4616 11.60% 23.49%       9232 23.19%  github.com/mrchypark/latticedb-go/internal/store.encodePageRecordCapacity
+      3470  8.72% 32.20%       8085 20.31%  github.com/mrchypark/latticedb-go/internal/engine.newAppMetadataDeleteFixture
+      2332  5.86% 38.06%       2332  5.86%  bytes.growSlice
+      2327  5.85% 43.91%       2327  5.85%  go.etcd.io/bbolt.cloneBytes (inline)
+      2314  5.81% 49.72%       2326  5.84%  fmt.Sprintf
+      2308  5.80% 55.52%       4640 11.66%  bytes.(*Buffer).grow
+      2306  5.79% 61.31%       2306  5.79%  slices.Clone[go.shape.[]uint8,go.shape.uint8] (inline)
+      2305  5.79% 67.10%       5592 14.05%  github.com/mrchypark/latticedb-go/internal/engine.(*Tx).PutAppMetadata
+      2305  5.79% 72.89%       2305  5.79%  github.com/mrchypark/latticedb-go/internal/engine.appMetadataDeletePayload (inline)
+      2305  5.79% 78.68%      18846 47.34%  github.com/mrchypark/latticedb-go/internal/store.(*PageGraph).PutMetadata
+      2304  5.79% 84.47%       3116  7.83%  github.com/mrchypark/latticedb-go/internal/engine.(*Tx).DeleteAppMetadata
+       780  1.96% 86.43%        780  1.96%  maps.clone
+       766  1.92% 88.35%        766  1.92%  strings.genSplit
+       694  1.74% 90.09%        950  2.39%  github.com/mrchypark/latticedb-go/internal/store.(*AppMetadata).Set
+       507  1.27% 91.37%        507  1.27%  regexp.makeOnePass.func1
+       344  0.86% 92.23%        344  0.86%  go.etcd.io/bbolt.Open.func2
+       256  0.64% 92.88%       1036  2.60%  github.com/mrchypark/latticedb-go/internal/store.(*AppMetadata).writableBucket
+       235  0.59% 93.47%        412  1.03%  go.etcd.io/bbolt.(*Bucket).node
+       188  0.47% 93.94%        202  0.51%  go.etcd.io/bbolt.(*Tx).write
+        54  0.14% 94.07%       1433  3.60%  regexp.compile
+        37 0.093% 94.17%        660  1.66%  regexp.makeOnePass
+        30 0.075% 94.24%        812  2.04%  github.com/mrchypark/latticedb-go/internal/engine.(*Tx).deleteAppMetadata
+        30 0.075% 94.32%       3287  8.26%  github.com/mrchypark/latticedb-go/internal/engine.(*Tx).putAppMetadata
+        30 0.075% 94.39%        389  0.98%  regexp/syntax.parse
+        15 0.038% 94.43%        440  1.11%  github.com/mrchypark/latticedb-go/internal/engine.openPageDB
+        15 0.038% 94.47%        366  0.92%  go.etcd.io/bbolt.(*Tx).allocate
+        13 0.033% 94.50%        614  1.54%  go.etcd.io/bbolt.(*Bucket).spill
+        12  0.03% 94.53%        306  0.77%  testing.newMatcher
+         9 0.023% 94.55%       1177  2.96%  testing.(*B).Run
+         6 0.015% 94.57%        646  1.62%  github.com/mrchypark/latticedb-go/internal/engine.BenchmarkAppMetadataPruneDeleteDisk
+         6 0.015% 94.58%      18971 47.66%  github.com/mrchypark/latticedb-go/internal/store.(*PageGraph).pageCommit
+         4  0.01% 94.59%       4774 11.99%  github.com/mrchypark/latticedb-go/internal/pagestore.(*Tx).put
+         4  0.01% 94.60%      38630 97.04%  testing.(*B).runN
+         4  0.01% 94.61%        405  1.02%  testing.runBenchmarks
+         3 0.0075% 94.62%       9199 23.11%  github.com/mrchypark/latticedb-go/internal/engine.BenchmarkAppMetadataPruneDeleteDisk.func1
+         3 0.0075% 94.63%       1185  2.98%  testing.(*M).Run
+         3 0.0075% 94.64%        756  1.90%  testing.runTests
+         2 0.005% 94.64%      19025 47.79%  github.com/mrchypark/latticedb-go/internal/engine.(*Tx).applyPageCommit
+         2 0.005% 94.65%      19962 50.15%  github.com/mrchypark/latticedb-go/internal/engine.(*Tx).commitPreparedPages
+         2 0.005% 94.65%        914  2.30%  github.com/mrchypark/latticedb-go/internal/engine.(*Tx).publishPageCommitLocked
+         2 0.005% 94.66%        575  1.44%  go.etcd.io/bbolt.(*node).spill
+         0     0% 94.66%       4638 11.65%  bytes.(*Buffer).Write
+         0     0% 94.66%      28694 72.08%  github.com/mrchypark/latticedb-go/internal/engine.(*DB).Update (inline)
+         0     0% 94.66%      28694 72.08%  github.com/mrchypark/latticedb-go/internal/engine.(*DB).updateContext
+         0     0% 94.66%      19971 50.17%  github.com/mrchypark/latticedb-go/internal/engine.(*Tx).commitInternalContext
+         0     0% 94.66%      19971 50.17%  github.com/mrchypark/latticedb-go/internal/engine.(*Tx).commitPages
+         0     0% 94.66%      28706 72.11%  github.com/mrchypark/latticedb-go/internal/engine.BenchmarkAppMetadataPruneDeleteDisk.func1.3
+         0     0% 94.66%        555  1.39%  github.com/mrchypark/latticedb-go/internal/engine.Open (inline)
+         0     0% 94.66%        555  1.39%  github.com/mrchypark/latticedb-go/internal/engine.OpenContext
+         0     0% 94.66%      28706 72.11%  github.com/mrchypark/latticedb-go/internal/engine.benchmarkAppMetadataDeletePhase
+         0     0% 94.66%       3116  7.83%  github.com/mrchypark/latticedb-go/internal/engine.benchmarkAppMetadataDeletePhase.func1
+         0     0% 94.66%       3116  7.83%  github.com/mrchypark/latticedb-go/internal/engine.deleteAppMetadataFixture (inline)
+         0     0% 94.66%      24980 62.75%  github.com/mrchypark/latticedb-go/internal/engine.seedAppMetadataDeleteFixture
+         0     0% 94.66%       5592 14.05%  github.com/mrchypark/latticedb-go/internal/engine.seedAppMetadataDeleteFixture.func1
+         0     0% 94.66%        882  2.22%  github.com/mrchypark/latticedb-go/internal/pagestore.(*Tx).Commit
+         0     0% 94.66%        377  0.95%  github.com/mrchypark/latticedb-go/internal/pagestore.(*Tx).DeleteChecked
+         0     0% 94.66%       4639 11.65%  github.com/mrchypark/latticedb-go/internal/pagestore.(*Tx).PutOwned (inline)
+         0     0% 94.66%       2305  5.79%  github.com/mrchypark/latticedb-go/internal/pagestore.(*Tx).ReadBounded
+         0     0% 94.66%        780  1.96%  github.com/mrchypark/latticedb-go/internal/store.(*AppMetadata).Delete
+         0     0% 94.66%      18971 47.66%  github.com/mrchypark/latticedb-go/internal/store.(*PageGraph).PageCommit
+         0     0% 94.66%       2305  5.79%  github.com/mrchypark/latticedb-go/internal/store.(*PageGraph).PutMetadata.func2
+         0     0% 94.66%        377  0.95%  github.com/mrchypark/latticedb-go/internal/store.(*PageGraph).deleteMetadata
+         0     0% 94.66%       2327  5.85%  github.com/mrchypark/latticedb-go/internal/store.(*binaryEncoder).bytes
+         0     0% 94.66%       2328  5.85%  github.com/mrchypark/latticedb-go/internal/store.(*binaryEncoder).write
+         0     0% 94.66%       9232 23.19%  github.com/mrchypark/latticedb-go/internal/store.encodePageRecord
+         0     0% 94.66%       9232 23.19%  github.com/mrchypark/latticedb-go/internal/store.encodePageRecordBounded (inline)
+         0     0% 94.66%       2325  5.84%  go.etcd.io/bbolt.(*Bucket).Get
+         0     0% 94.66%       4673 11.74%  go.etcd.io/bbolt.(*Bucket).Put
+         0     0% 94.66%        373  0.94%  go.etcd.io/bbolt.(*Cursor).Delete
+         0     0% 94.66%        412  1.03%  go.etcd.io/bbolt.(*Cursor).node
+         0     0% 94.66%       4733 11.89%  go.etcd.io/bbolt.(*Cursor).seek
+         0     0% 94.66%        351  0.88%  go.etcd.io/bbolt.(*DB).allocate
+         0     0% 94.66%        870  2.19%  go.etcd.io/bbolt.(*Tx).Commit
+         0     0% 94.66%        370  0.93%  go.etcd.io/bbolt.(*node).childAt
+         0     0% 94.66%       1185  2.98%  main.main
+         0     0% 94.66%        780  1.96%  maps.Clone[go.shape.map[string][]uint8,go.shape.string,go.shape.[]uint8] (inline)
+         0     0% 94.66%       1433  3.60%  regexp.Compile (inline)
+         0     0% 94.66%        720  1.81%  regexp.compileOnePass
+         0     0% 94.66%        223  0.56%  regexp/syntax.(*parser).literal
+         0     0% 94.66%        389  0.98%  regexp/syntax.Parse (inline)
+         0     0% 94.66%       1185  2.98%  runtime.main
+         0     0% 94.66%        766  1.92%  strings.Split (inline)
+         0     0% 94.66%        376  0.94%  sync.(*Pool).Get
+         0     0% 94.66%      38611 96.99%  testing.(*B).run1.func1
+         0     0% 94.66%        721  1.81%  testing.(*T).Run
+         0     0% 94.66%       1971  4.95%  testing.(*matcher).fullName
+         0     0% 94.66%        721  1.81%  testing.runTests.func1
+         0     0% 94.66%       1178  2.96%  testing.simpleMatch.matches
+         0     0% 94.66%        285  0.72%  testing.simpleMatch.verify
+         0     0% 94.66%        723  1.82%  testing.tRunner
+         0     0% 94.66%       1446  3.63%  testing/internal/testdeps.TestDeps.MatchString

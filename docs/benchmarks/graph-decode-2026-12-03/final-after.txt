@@ -1,0 +1,22 @@
+goos: darwin
+goarch: arm64
+pkg: github.com/mrchypark/latticedb-go
+cpu: Apple M3
+BenchmarkGraphTraversalPropertiesDisk/one_hop-2         	       1	 207293583 ns/op	 117499000 cpu-ns/op	26420696 B/op	  559953 allocs/op
+BenchmarkGraphTraversalPropertiesDisk/one_hop-2         	       1	 806598750 ns/op	 140677000 cpu-ns/op	26419656 B/op	  559936 allocs/op
+BenchmarkGraphTraversalPropertiesDisk/one_hop-2         	       1	 284686625 ns/op	 126147000 cpu-ns/op	26419752 B/op	  559937 allocs/op
+BenchmarkGraphTraversalPropertiesDisk/two_hop-2         	       1	 389982291 ns/op	 242312000 cpu-ns/op	53452928 B/op	 1201429 allocs/op
+BenchmarkGraphTraversalPropertiesDisk/two_hop-2         	       1	 366506250 ns/op	 251696000 cpu-ns/op	53451440 B/op	 1201419 allocs/op
+BenchmarkGraphTraversalPropertiesDisk/two_hop-2         	       1	 709165583 ns/op	 270428000 cpu-ns/op	53452128 B/op	 1201421 allocs/op
+PASS
+goos: darwin
+goarch: arm64
+pkg: github.com/mrchypark/latticedb-go
+cpu: Apple M3
+BenchmarkGraphTraversalPropertiesDisk/one_hop-2         	       1	 185209250 ns/op	 121546000 cpu-ns/op	26420120 B/op	  559937 allocs/op
+BenchmarkGraphTraversalPropertiesDisk/one_hop-2         	       1	 154624167 ns/op	 116134000 cpu-ns/op	26419640 B/op	  559936 allocs/op
+BenchmarkGraphTraversalPropertiesDisk/one_hop-2         	       1	 212129000 ns/op	 128301000 cpu-ns/op	26419848 B/op	  559938 allocs/op
+BenchmarkGraphTraversalPropertiesDisk/two_hop-2         	       1	 389275583 ns/op	 242442000 cpu-ns/op	53453296 B/op	 1201443 allocs/op
+BenchmarkGraphTraversalPropertiesDisk/two_hop-2         	       1	 900212542 ns/op	 273865000 cpu-ns/op	53452112 B/op	 1201421 allocs/op
+BenchmarkGraphTraversalPropertiesDisk/two_hop-2         	       1	 415699833 ns/op	 240933000 cpu-ns/op	53451392 B/op	 1201419 allocs/op
+PASS

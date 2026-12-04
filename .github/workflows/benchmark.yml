@@ -20,7 +20,7 @@ jobs:
     timeout-minutes: 180
     env:
       GOMAXPROCS: 2
-      ZIG_BENCH_CONFIG: "disk-v1;public-db;batch=1000;cache-mib=64;M=16;ef=64;input=binary-f32;reopen=true;optimize=ReleaseFast"
+      ZIG_BENCH_CONFIG: "disk-v1;format=5;id-keys=big;public-db;batch=1000;cache-mib=64;M=16;ef=64;input=binary-f32;reopen=true;optimize=ReleaseFast"
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -34,29 +34,32 @@ jobs:
         run: |
           python3 scripts/test_zig_benchmark_config.py
           python3 scripts/test_archived_benchmark.py
-      - name: Resolve latest Zig reference
+      - name: Resolve pinned Zig reference
         id: resolve_zig
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          latest_tag=$(gh api --paginate \
-            'repos/jeffhajewski/latticedb/tags?per_page=100' \
-            --jq '.[].name' \
-            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
-            | sort -V \
-            | tail -n1)
-          [[ -n "$latest_tag" ]]
-          LATTICE_VERSION=${latest_tag#v}
+          reference=scripts/zig-reference.json
+          zig_tag=$(jq -er '.tag' "$reference")
+          LATTICE_VERSION=$(jq -er '.version' "$reference")
+          expected_zig_ref=$(jq -er '.commit' "$reference")
+          expected_zig_version=$(jq -er '.zig_version' "$reference")
           [[ "$LATTICE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$zig_tag" == "v$LATTICE_VERSION" ]]
+          [[ "$expected_zig_ref" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$expected_zig_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$(jq -er '.repository' "$reference")" == jeffhajewski/latticedb ]]
+          [[ "$(jq -er '.new_database_format' "$reference")" == 5 ]]
+          [[ "$(jq -er '.id_keys' "$reference")" == big ]]
 
           zig_ref=$(gh api \
-            "repos/jeffhajewski/latticedb/commits/${latest_tag}" \
+            "repos/jeffhajewski/latticedb/commits/${zig_tag}" \
             --jq '.sha')
-          [[ "$zig_ref" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$zig_ref" == "$expected_zig_ref" ]]
 
           zon=$(gh api \
-            "repos/jeffhajewski/latticedb/contents/build.zig.zon?ref=${latest_tag}" \
+            "repos/jeffhajewski/latticedb/contents/build.zig.zon?ref=${zig_ref}" \
             --jq '.content' \
             | base64 --decode)
           declared_lattice_version=$(printf '%s\n' "$zon" \
@@ -66,7 +69,7 @@ jobs:
             | sed -nE 's/^[[:space:]]*\.minimum_zig_version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' \
             | head -n1)
           [[ "$declared_lattice_version" == "$LATTICE_VERSION" ]]
-          [[ "$zig_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$zig_version" == "$expected_zig_version" ]]
 
           zig_download=$(curl --fail --location --silent --show-error \
             https://ziglang.org/download/index.json \
@@ -79,14 +82,14 @@ jobs:
           {
             printf 'LATTICE_VERSION=%s\n' "$LATTICE_VERSION"
             printf 'ZIG_VERSION=%s\n' "$zig_version"
-            printf 'ZIG_TAG=%s\n' "$latest_tag"
+            printf 'ZIG_TAG=%s\n' "$zig_tag"
             printf 'ZIG_REF=%s\n' "$zig_ref"
             printf 'ZIG_TARBALL_URL=%s\n' "$zig_tarball_url"
             printf 'ZIG_SHA256=%s\n' "$zig_sha256"
           } >> "$GITHUB_ENV"
           printf 'zig_ref=%s\n' "$zig_ref" >> "$GITHUB_OUTPUT"
           printf 'Resolved jeffhajewski/latticedb %s (%s) with package %s and minimum Zig %s.\n' \
-            "$latest_tag" "$zig_ref" "$LATTICE_VERSION" "$zig_version" >> "$GITHUB_STEP_SUMMARY"
+            "$zig_tag" "$zig_ref" "$LATTICE_VERSION" "$zig_version" >> "$GITHUB_STEP_SUMMARY"
       - name: Download previous main result
         env:
           GH_TOKEN: ${{ github.token }}
@@ -120,6 +123,28 @@ jobs:
           ref: ${{ steps.resolve_zig.outputs.zig_ref }}
           path: zig-reference
           persist-credentials: false
+
+      - name: Compare public disk graph queries (10K)
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          cp scripts/zig-reference.json results/zig-reference.json
+          sha256sum scripts/graph-traversal-zig.zig > results/graph-adapter-sha256.txt
+          git rev-parse HEAD > results/graph-go-revision.txt
+          python3 scripts/test_compare_graph_benchmarks.py
+          go test -run '^$' -bench '^BenchmarkGraphTraversalDisk$' -benchtime=3x -count=3 . | tee results/graph-go.txt
+          (
+            cd zig-reference
+            zig build-exe -O ReleaseFast -lc --dep lattice --dep compat \
+              -Mroot="$GITHUB_WORKSPACE/scripts/graph-traversal-zig.zig" \
+              --dep compat --dep lattice -Mlattice=src/main.zig -Mcompat=src/compat.zig \
+              -femit-bin="$RUNNER_TEMP/latticedb-graph-zig"
+          )
+          "$RUNNER_TEMP/latticedb-graph-zig" "$RUNNER_TEMP/graph-smoke.db" --smoke
+          "$RUNNER_TEMP/latticedb-graph-zig" "$RUNNER_TEMP/graph-10k.db" 2>&1 | tee results/graph-zig.txt
+          python3 scripts/compare_graph_benchmarks.py --go results/graph-go.txt --zig results/graph-zig.txt --output results/graph-report.md
+          printf 'Graph reference: %s (Zig %s, format 5, big-endian ID keys).\n\n' "$ZIG_REF" "$ZIG_VERSION" >> "$GITHUB_STEP_SUMMARY"
+          cat results/graph-report.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Run benchmarks (maximum scale 100K)
         env:

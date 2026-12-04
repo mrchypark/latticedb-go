@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
@@ -37,7 +38,7 @@ func (page *PageGraph) pageCommit(ctx context.Context, graph *GraphState, nextNo
 	if catalog.DatabaseID != graph.DatabaseID || commitID != catalog.CommitID+1 {
 		return catalog, nil, fmt.Errorf("page commit identity mismatch")
 	}
-	persisted, err := buildPersistedDelta(graph, nextNodeID, nextEdgeID, commitID, delta)
+	persisted, err := buildPersistedPageDelta(graph, nextNodeID, nextEdgeID, commitID, delta)
 	if err != nil {
 		return catalog, nil, err
 	}
@@ -45,10 +46,16 @@ func (page *PageGraph) pageCommit(ctx context.Context, graph *GraphState, nextNo
 	if hasPropertyDelta(persisted) {
 		kind = "property_delta"
 	}
-	payload, err := encodeBinaryWALPayload(walPayload{Kind: kind, Delta: &persisted})
-	if err != nil {
+	// Reserve the header in the same owned buffer as the payload. Filling it
+	// after encoding avoids copying the complete payload into a second frame.
+	var output bytes.Buffer
+	var prefix [walHeaderSize]byte
+	output.Write(prefix[:])
+	if err := writeBinaryWALPayload(&output, walPayload{Kind: kind, Delta: &persisted}); err != nil {
 		return catalog, nil, err
 	}
+	frame := output.Bytes()
+	payload := frame[walHeaderSize:]
 	headerVersion := uint16(walVersion)
 	if walPayloadRequiresFeatureMarker(walPayload{Kind: kind, Delta: &persisted}) {
 		headerVersion = constrainedWALVersion
@@ -57,7 +64,7 @@ func (page *PageGraph) pageCommit(ctx context.Context, graph *GraphState, nextNo
 	if err != nil {
 		return catalog, nil, err
 	}
-	frame := append(header[:], payload...)
+	copy(frame, header[:])
 	for _, id := range delta.DeleteEdges {
 		if err := ctx.Err(); err != nil {
 			return catalog, nil, err

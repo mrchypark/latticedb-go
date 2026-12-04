@@ -1,4 +1,4 @@
-// Public disk-vector adapter for jeffhajewski/latticedb at f8e7783 and v0.15.0.
+// Public disk-vector adapter for jeffhajewski/latticedb at v0.19.0 (474aa800264bc73d5b116369807ec53a9db23574).
 const std = @import("std");
 const lattice = @import("lattice");
 const compat = @import("compat");
@@ -96,6 +96,7 @@ fn config() lattice.storage.database.DatabaseConfig {
         .enable_fts = false,
         .enable_vector = true,
         .vector_dimensions = dimensions,
+        .new_database_id_keys = .big,
     };
 }
 
@@ -104,6 +105,13 @@ fn verifyIndexConfig(db: *lattice.storage.database.Database) !void {
     if (index.config.dimensions != dimensions or index.config.m != 16 or
         index.config.m_max0 != 32 or index.config.ef_construction != 200 or
         index.config.metric != .cosine) return error.HNSWConfigMismatch;
+}
+
+fn verifyFormat5BigIdKeys(db: *lattice.storage.database.Database) !void {
+    const header = db.page_manager.getHeader();
+    if (header.format_version != 5 or header.idKeyOrder() != .big or db.id_key_order != .big) {
+        return error.ExpectedFormat5BigIdKeys;
+    }
 }
 
 fn insertBatch(db: *lattice.storage.database.Database, fixture: *const Fixture, first: usize, last: usize) !void {
@@ -209,6 +217,7 @@ pub fn main(init: std.process.Init) !void {
         var db = try lattice.storage.database.Database.open(a, args[2], .{ .create = true, .config = config() });
         var closed = false;
         defer if (!closed) db.close();
+        try verifyFormat5BigIdKeys(db);
         try verifyIndexConfig(db);
         var first: usize = 0;
         while (first < fixture.n) {
@@ -231,6 +240,7 @@ pub fn main(init: std.process.Init) !void {
         var db = try lattice.storage.database.Database.open(a, args[2], .{ .config = config() });
         defer db.close();
         reopen_ns = compat.nanoTimestamp() - reopen_start;
+        try verifyFormat5BigIdKeys(db);
         try verifyIndexConfig(db);
         if (db.nodeCount() != fixture.n or !db.hasPersistedVectorIndex()) return error.ReopenCountMismatch;
         try verifyEndpoint(db, 1, fixture.vector(0));
