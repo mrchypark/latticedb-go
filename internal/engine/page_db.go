@@ -259,6 +259,7 @@ func openPageDB(ctx context.Context, path string, files store.DatabaseFiles, loc
 			if readyErr != nil {
 				return nil, readyErr
 			}
+			maintenanceRequired = !ready
 			if ready {
 				staleConfiguredFTS, scanErr := graph.PageBase.FTSIndexNamespacePresent(ftsCtx, ftsConfiguredPropertyPrefix)
 				if scanErr != nil {

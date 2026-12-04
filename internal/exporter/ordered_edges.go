@@ -52,9 +52,9 @@ func compareCanonicalEdges(left, right *store.EdgeRecord) int {
 // O(E*ceil(E/16384)) candidate scans trade throughput for memory. Add a
 // canonical index if export throughput makes this ceiling material.
 func forEachCanonicalEdge(ctx context.Context, graph *store.GraphState, visit func(*store.EdgeRecord) error) error {
-	if graph.PageBase != nil && graph.Edges.Len() == 0 && graph.DeletedEdges.Len() == 0 {
-		return graph.PageBase.VisitCanonicalEdges(ctx, visit)
-	}
+	// Use one comparator for resident and page-backed graphs. The edge-type
+	// index is useful for filtering, but its length-prefixed keys do not express
+	// the documented source/target/type export order across different types.
 	selected := make(orderedEdgeMaxHeap, 0, orderedEdgeBatchSize)
 	var last *store.EdgeRecord
 	for {

@@ -128,8 +128,11 @@ func (page *PageGraph) FTSIndexReadyContext(ctx context.Context, index string) (
 	if err := chargeFTSReadKey(ctx, index, 0); err != nil {
 		return false, err
 	}
-	data, err := page.Tx.Get(pageFTSReady, pageFTSIndexPrefix(index))
+	data, err := page.Tx.GetBounded(pageFTSReady, pageFTSIndexPrefix(index), 1)
 	if err != nil {
+		if errors.Is(err, pagestore.ErrValueTooLarge) {
+			return false, errors.New("invalid FTS index readiness marker")
+		}
 		return false, err
 	}
 	if data == nil {

@@ -346,12 +346,12 @@ func variablePathEdges(tx *Tx, node *store.NodeRecord, outgoing bool, edgeType s
 	}
 	if outgoing {
 		if edgeType != "" {
-			return tx.graph.VisitOutgoingType(budget.ctx, node.ID, edgeType, visitEdge)
+			return tx.graph.VisitOutgoingType(queryTypedScanContext(budget), node.ID, edgeType, visitEdge)
 		}
 		return tx.graph.VisitOutgoing(budget.ctx, node.ID, visitEdge)
 	}
 	if edgeType != "" {
-		return tx.graph.VisitIncomingType(budget.ctx, node.ID, edgeType, visitEdge)
+		return tx.graph.VisitIncomingType(queryTypedScanContext(budget), node.ID, edgeType, visitEdge)
 	}
 	return tx.graph.VisitIncoming(budget.ctx, node.ID, visitEdge)
 }

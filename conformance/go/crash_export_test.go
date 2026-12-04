@@ -685,10 +685,10 @@ func TestConformanceCanonicalDumpOrderingAndUnlabeledNodes(t *testing.T) {
 	requireCanonicalNodeOrder(t, dumpGraph, []uint64{alphaID, betaID, unlabeledID})
 	requireUnlabeledNodePresent(t, dumpGraph, unlabeledID)
 	requireCanonicalEdgeOrder(t, dumpGraph, []uint64{
-		edgeBetaToAlpha,
-		edgeAlphaToBetaZeta,
 		edgeAlphaToBetaAlpha1,
 		edgeAlphaToBetaAlpha2,
+		edgeAlphaToBetaZeta,
+		edgeBetaToAlpha,
 	})
 	requireCanonicalDumpListAndNull(t, dumpGraph, alphaID)
 	requireCanonicalDumpEdgeValues(t, dumpGraph, edgeAlphaToBetaAlpha1)

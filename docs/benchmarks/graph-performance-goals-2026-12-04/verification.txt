@@ -39,6 +39,15 @@ PASS
 GOOS=plan9 GOARCH=amd64 go test -c
 PASS
 
+GOOS=js GOARCH=wasm go test -c ./internal/pagestore
+PASS
+
+GOOS=wasip1 GOARCH=wasm go test -c ./internal/pagestore
+PASS
+
+GOOS=plan9 GOARCH=amd64 go test -c ./internal/pagestore
+PASS
+
 Two-version compatibility check:
 - A database created by this candidate is rejected by v0.16.1 with
   "invalid page catalog record" instead of silently exporting zero edges.

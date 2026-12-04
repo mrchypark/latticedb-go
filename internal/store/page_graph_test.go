@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -390,6 +391,14 @@ func TestPageGraphTypedPostingScanChargesFilteredEntries(t *testing.T) {
 	})
 	if !errors.Is(err, errRecordReadTestBudget) || visits != 0 || budget.work != 4 {
 		t.Fatalf("typed scan err=%v visits=%d work=%d", err, visits, budget.work)
+	}
+	bytesBudget := &recordReadTestBudget{maxWork: 100, maxBytes: 1024}
+	err = page.VisitOutgoingType(WithPageReadBudget(context.Background(), bytesBudget), 1, strings.Repeat("x", 16<<10), func(uint64) error {
+		t.Fatal("oversized typed key reached visitor")
+		return nil
+	})
+	if !errors.Is(err, errRecordReadTestBudget) || bytesBudget.bytes != 0 {
+		t.Fatalf("typed key admission err=%v retained=%d", err, bytesBudget.bytes)
 	}
 }
 

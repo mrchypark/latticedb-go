@@ -632,6 +632,12 @@ func TestWritableOpenRebuildsMissingManualAndDeclaredFTSIndexes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	for _, index := range []string{store.PageFTSManualStandard, declaredFTSPageIndexName("docs")} {
+		ready, err := db.graph.PageBase.FTSIndexReady(index)
+		if err != nil || !ready {
+			t.Fatalf("index %q ready=%v err=%v", index, ready, err)
+		}
+	}
 	if hits, err := db.FTSSearch("manualterm", FTSSearchOptions{}); err != nil || len(hits) != 1 {
 		t.Fatalf("manual index after reopen: hits=%v err=%v", hits, err)
 	}

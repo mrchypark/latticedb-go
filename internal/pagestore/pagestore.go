@@ -54,6 +54,11 @@ func Open(path string, opts Options) (*DB, error) {
 		_ = bdb.Close()
 		return nil, fmt.Errorf("%w: existing page size differs from requested size", ErrInvalidOptions)
 	}
+	if !opts.ReadOnly {
+		// InitialMmapSize is address space, not allocated file space. Keep bbolt
+		// from truncating the file to that speculative mapping size.
+		bdb.AllocSize = 0
+	}
 	mapSize, err := mappedCapacity(path)
 	if err != nil {
 		_ = bdb.Close()

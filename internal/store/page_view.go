@@ -483,12 +483,22 @@ func (graph *GraphState) VisitOutgoing(ctx context.Context, nodeID uint64, visit
 	return visitOverlay(ctx, &selected, &graph.DeletedEdges, base, visit)
 }
 
+func chargeTypedAdjacency(ctx context.Context) error {
+	if budget := pageReadBudgetFromContext(ctx); budget != nil {
+		return budget.ReservePageRead(1, 0)
+	}
+	return nil
+}
+
 func (graph *GraphState) VisitOutgoingType(ctx context.Context, nodeID uint64, kind string, visit func(uint64) error) error {
 	if graph.PageBase == nil {
 		list := graph.Outgoing.Get(nodeID)
 		for chunk := range list.Chunks() {
 			for _, id := range chunk {
 				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if err := chargeTypedAdjacency(ctx); err != nil {
 					return err
 				}
 				if list.IsRemoved(id) {
@@ -513,6 +523,9 @@ func (graph *GraphState) VisitOutgoingType(ctx context.Context, nodeID uint64, k
 	}
 	var selected PagedMap[uint64]
 	for id, record := range graph.Edges.All() {
+		if err := chargeTypedAdjacency(ctx); err != nil {
+			return err
+		}
 		if record.SourceID == nodeID && record.Type == kind {
 			selected.Set(id, id)
 		}
@@ -652,6 +665,9 @@ func (graph *GraphState) VisitIncomingType(ctx context.Context, nodeID uint64, k
 				if err := ctx.Err(); err != nil {
 					return err
 				}
+				if err := chargeTypedAdjacency(ctx); err != nil {
+					return err
+				}
 				if list.IsRemoved(id) {
 					continue
 				}
@@ -674,6 +690,9 @@ func (graph *GraphState) VisitIncomingType(ctx context.Context, nodeID uint64, k
 	}
 	var selected PagedMap[uint64]
 	for id, record := range graph.Edges.All() {
+		if err := chargeTypedAdjacency(ctx); err != nil {
+			return err
+		}
 		if record.TargetID == nodeID && record.Type == kind {
 			selected.Set(id, id)
 		}

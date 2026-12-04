@@ -2447,6 +2447,13 @@ func queryScanContext(budget *queryBudget) context.Context {
 	return budget.sourceContext
 }
 
+func queryTypedScanContext(budget *queryBudget) context.Context {
+	if budget == nil {
+		return context.Background()
+	}
+	return store.WithPageReadBudget(queryScanContext(budget), budget)
+}
+
 func queryScanCharge(budget *queryBudget) func() error {
 	if budget == nil {
 		return nil
@@ -3593,14 +3600,14 @@ func (pattern edgePattern) applyAdjacentPaged(tx *Tx, row queryRow, nodeID uint6
 	}
 	if outgoing {
 		if pattern.EdgeType != "" {
-			err := tx.graph.VisitOutgoingType(budget.ctx, nodeID, pattern.EdgeType, visit)
+			err := tx.graph.VisitOutgoingType(queryTypedScanContext(budget), nodeID, pattern.EdgeType, visit)
 			return rows, err
 		}
 		err := tx.graph.VisitOutgoing(budget.ctx, nodeID, visit)
 		return rows, err
 	}
 	if pattern.EdgeType != "" {
-		err := tx.graph.VisitIncomingType(budget.ctx, nodeID, pattern.EdgeType, visit)
+		err := tx.graph.VisitIncomingType(queryTypedScanContext(budget), nodeID, pattern.EdgeType, visit)
 		return rows, err
 	}
 	err := tx.graph.VisitIncoming(budget.ctx, nodeID, visit)

@@ -88,6 +88,68 @@ func TestPageQueryChargesLargePostingScans(t *testing.T) {
 	}
 }
 
+func TestTypedTraversalChargesEveryFilteredPosting(t *testing.T) {
+	for _, pageStorage := range []bool{false, true} {
+		name := "memory"
+		if pageStorage {
+			name = "page"
+		}
+		t.Run(name, func(t *testing.T) {
+			db, err := Open(filepath.Join(t.TempDir(), "typed-budget"), OpenOptions{Create: true, PageStorage: pageStorage})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			if err := db.Update(func(tx *Tx) error {
+				outSource, err := tx.CreateNode(CreateNodeOptions{Labels: []string{"Source"}, Properties: map[string]any{"name": "out"}})
+				if err != nil {
+					return err
+				}
+				inSource, err := tx.CreateNode(CreateNodeOptions{Labels: []string{"Source"}, Properties: map[string]any{"name": "in"}})
+				if err != nil {
+					return err
+				}
+				other, err := tx.CreateNode(CreateNodeOptions{})
+				if err != nil {
+					return err
+				}
+				seed, err := tx.CreateNode(CreateNodeOptions{})
+				if err != nil {
+					return err
+				}
+				if _, err := tx.CreateEdge(outSource.ID, seed.ID, "SEED", CreateEdgeOptions{}); err != nil {
+					return err
+				}
+				if _, err := tx.CreateEdge(inSource.ID, seed.ID, "SEED", CreateEdgeOptions{}); err != nil {
+					return err
+				}
+				for range 512 {
+					if _, err := tx.CreateEdge(outSource.ID, other.ID, "OTHER", CreateEdgeOptions{}); err != nil {
+						return err
+					}
+					if _, err := tx.CreateEdge(other.ID, inSource.ID, "OTHER", CreateEdgeOptions{}); err != nil {
+						return err
+					}
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			queries := []string{
+				`MATCH (a:Source {name: 'out'})-[:SEED]->(), (a)-[:WANTED]->(b) RETURN id(b)`,
+				`MATCH (a:Source {name: 'in'})-[:SEED]->(), (a)<-[:WANTED]-(b) RETURN id(b)`,
+				`MATCH (a:Source {name: 'out'})-[:SEED]->(), (a)-[:WANTED*1]->(b) RETURN id(b)`,
+				`MATCH (a:Source {name: 'in'})-[:SEED]->(), (a)<-[:WANTED*1]-(b) RETURN id(b)`,
+			}
+			for _, query := range queries {
+				if _, err := db.QueryContext(t.Context(), query, nil, QueryOptions{MaxWork: 128}); !errors.Is(err, ErrResourceLimit) {
+					t.Fatalf("query %q error=%v, want ErrResourceLimit", query, err)
+				}
+			}
+		})
+	}
+}
+
 func TestPageQueryMetersLabelTypeAndDegreeCounts(t *testing.T) {
 	db := openPagePostingDB(t)
 	defer db.Close()

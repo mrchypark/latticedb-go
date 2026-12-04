@@ -28,7 +28,9 @@ The candidate now:
   already current, its manual/declared FTS indexes are ready, and no stale
   configured-property index remains; all open-time probes share the same budget;
 - keeps extra virtual mapping headroom on 64-bit Unix and falls back to bbolt's
-  base mapping request when address-space limits reject the reserve;
+  base mapping request when address-space limits reject the reserve; mapping
+  headroom is decoupled from file preallocation so later commits still honor
+  file-size limits;
 - hands freshly built changefeed payloads to the stream store without cloning
   them again;
 - retains bbolt's data-page flush before meta publication and its post-meta
@@ -199,7 +201,7 @@ After 100K nodes and 99,999 edges:
 
 | File measurement | Baseline | Candidate | Change |
 |---|---:|---:|---:|
-| committed working file | 84,754,662 B | 73,040,101 B | -13.8% |
+| committed working file | 84,754,662 B | 73,056,485 B | -13.8% |
 | compacted file | 38,125,798 B | 37,568,741 B | -1.46% |
 | compacted bytes/node | 381.3 B | 375.7 B | -1.47% |
 | compacted bytes/edge | 381.3 B | 375.7 B | -1.47% |
@@ -219,7 +221,12 @@ logical tree further in both versions.
   readable. A valid tag copied from another posting cannot suppress a matching
   edge. Typed results survive reopen and edge-type mutation.
 - Canonical export rejects malformed index keys and a posting count that differs
-  from the edge count.
+  from the edge count. Page-backed and resident graphs use the same documented
+  source/target/type/id edge order.
+- Typed fixed-hop and variable-length traversal charge every inspected posting
+  to `MaxWork` in page, overlay, and resident storage.
+- A writable reopen rebuilds every missing manual or declared FTS index before
+  taking the no-maintenance path; readiness checks use bounded value reads.
 - A v0.16.1 binary rejects databases written by this candidate. This candidate
   reads and exports an untouched v0.16.1 database.
 - `go test -count=1 ./...`, `go vet ./...`, and the final `-race` runs pass.
@@ -237,6 +244,9 @@ go test -race -count=1 ./internal/engine -run \
 GOOS=js GOARCH=wasm go test -c -o /tmp/latticedb-js.test
 GOOS=wasip1 GOARCH=wasm go test -c -o /tmp/latticedb-wasi.test
 GOOS=plan9 GOARCH=amd64 go test -c -o /tmp/latticedb-plan9.test
+GOOS=js GOARCH=wasm go test -c ./internal/pagestore
+GOOS=wasip1 GOARCH=wasm go test -c ./internal/pagestore
+GOOS=plan9 GOARCH=amd64 go test -c ./internal/pagestore
 git diff --check
 ```
 

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"path/filepath"
@@ -39,6 +40,37 @@ func TestFTSIndexNamespaceProbeChargesScanBudget(t *testing.T) {
 	_, err = page.FTSIndexNamespacePresent(WithFTSMaintenanceBudget(context.Background(), budget), "configured-node-property:")
 	if err == nil || budget.work != 2 {
 		t.Fatalf("probe err=%v work=%d", err, budget.work)
+	}
+}
+
+func TestFTSIndexReadyBoundedReadRejectsLargeMarker(t *testing.T) {
+	db, err := pagestore.Open(filepath.Join(t.TempDir(), "fts-ready-size"), pagestore.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	write, err := db.Begin(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := write.Put(pageFTSReady, pageFTSIndexPrefix("huge"), bytes.Repeat([]byte{'2'}, 2<<20)); err != nil {
+		t.Fatal(err)
+	}
+	if err := write.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	read, err := db.Begin(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer read.Rollback()
+	page := &PageGraph{Tx: read}
+	budget := &recordReadTestBudget{maxWork: 10, maxBytes: 1024}
+	if _, err := page.FTSIndexReadyContext(WithFTSMaintenanceBudget(context.Background(), budget), "huge"); err == nil {
+		t.Fatal("oversized readiness marker was accepted")
+	}
+	if budget.bytes >= 1024 {
+		t.Fatalf("oversized marker copied before rejection: %d bytes charged", budget.bytes)
 	}
 }
 

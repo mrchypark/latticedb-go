@@ -175,10 +175,14 @@ func (graph *PageGraph) VisitIncomingType(ctx context.Context, id uint64, kind s
 func (graph *PageGraph) visitTypedIDs(ctx context.Context, bucket string, id uint64, kind string, visit func(uint64) error) error {
 	prefix := pageID(id)
 	kindHash := crc32.ChecksumIEEE([]byte(kind))
-	typeKeyScratch := make([]byte, 4+len(kind)+8)
-	binary.BigEndian.PutUint32(typeKeyScratch, uint32(len(kind)))
-	copy(typeKeyScratch[4:], kind)
 	budget := pageReadBudgetFromContext(ctx)
+	var typeKeyScratch []byte
+	var scratchBytes uint64
+	defer func() {
+		if budget != nil && scratchBytes != 0 {
+			budget.ReleasePageRead(scratchBytes)
+		}
+	}()
 	return graph.Tx.ScanPairIDsValue(ctx, bucket, prefix, pagePrefixEnd(prefix), func(id uint64, value []byte) error {
 		if budget != nil {
 			if err := budget.ReservePageRead(1, 0); err != nil {
@@ -192,6 +196,18 @@ func (graph *PageGraph) visitTypedIDs(ctx context.Context, bucket string, id uin
 		if err != nil || !matches {
 			if err != nil {
 				return err
+			}
+			if typeKeyScratch == nil {
+				scratchBytes = uint64(4 + len(kind) + 8)
+				if budget != nil {
+					if err := budget.ReservePageRead(0, scratchBytes); err != nil {
+						scratchBytes = 0
+						return err
+					}
+				}
+				typeKeyScratch = make([]byte, scratchBytes)
+				binary.BigEndian.PutUint32(typeKeyScratch, uint32(len(kind)))
+				copy(typeKeyScratch[4:], kind)
 			}
 			binary.BigEndian.PutUint64(typeKeyScratch[4+len(kind):], id)
 			indexed, err := graph.Tx.Has(pageEdgeTypes, typeKeyScratch)
@@ -433,9 +449,9 @@ func (graph *PageGraph) changeCount(bucket string, add bool) error {
 	return graph.Tx.Put("counts", []byte(bucket), pageID(count))
 }
 
-// VisitCanonicalEdges visits edges in stable edge-type and ID order. The
-// type-and-ID index already provides deterministic export traversal, so the
-// redundant source/target ordering index is not stored on disk.
+// VisitCanonicalEdges visits edges in deterministic edge-type index key order.
+// The length prefix groups types by encoded length before their bytes, so this
+// is not the exporter's source/target/type order.
 func (graph *PageGraph) VisitCanonicalEdges(ctx context.Context, visit func(*EdgeRecord) error) error {
 	var visited uint64
 	if err := graph.Tx.Scan(ctx, pageEdgeTypes, nil, nil, func(key, _ []byte) error {
