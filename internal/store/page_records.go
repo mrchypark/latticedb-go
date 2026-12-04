@@ -87,12 +87,22 @@ func decodePageNode(data []byte, id, maxBytes uint64) (*NodeRecord, error) {
 }
 
 func decodePageNodeAdmitted(data []byte, id, maxBytes uint64, admit func(uint64) error) (*NodeRecord, error) {
+	return decodePageNodeWithMode(data, id, maxBytes, admit, true)
+}
+
+// decodePageNodeTopologyAdmitted validates the complete node wire record but
+// publishes only topology fields. Its admission trace matches full decoding.
+func decodePageNodeTopologyAdmitted(data []byte, id, maxBytes uint64, admit func(uint64) error) (*NodeRecord, error) {
+	return decodePageNodeWithMode(data, id, maxBytes, admit, false)
+}
+
+func decodePageNodeWithMode(data []byte, id, maxBytes uint64, admit func(uint64) error, materialize bool) (*NodeRecord, error) {
 	d, err := decodePageRecord(data, pageNodeRecord, maxBytes)
 	if err != nil {
 		return nil, err
 	}
 	d.admitAllocation = admit
-	node := d.node()
+	node := decodeNativePageNode(d, materialize)
 	if err := d.finish(); err != nil {
 		return nil, fmt.Errorf("decode page record: %w", err)
 	}
@@ -105,11 +115,7 @@ func decodePageNodeAdmitted(data []byte, id, maxBytes uint64, admit func(uint64)
 	if err := ValidateCreateLabels(node.Labels); err != nil {
 		return nil, err
 	}
-	properties, err := decodePropertyStorage(node.Properties)
-	if err != nil {
-		return nil, err
-	}
-	return &NodeRecord{ID: id, Labels: node.Labels, Properties: properties}, nil
+	return node, nil
 }
 
 func encodePageEdge(edge *EdgeRecord) ([]byte, error) {
@@ -141,12 +147,22 @@ func decodePageEdge(data []byte, id, maxBytes uint64) (*EdgeRecord, error) {
 }
 
 func decodePageEdgeAdmitted(data []byte, id, maxBytes uint64, admit func(uint64) error) (*EdgeRecord, error) {
+	return decodePageEdgeWithMode(data, id, maxBytes, admit, true)
+}
+
+// decodePageEdgeTopologyAdmitted validates the complete edge wire record but
+// publishes only topology fields. Its admission trace matches full decoding.
+func decodePageEdgeTopologyAdmitted(data []byte, id, maxBytes uint64, admit func(uint64) error) (*EdgeRecord, error) {
+	return decodePageEdgeWithMode(data, id, maxBytes, admit, false)
+}
+
+func decodePageEdgeWithMode(data []byte, id, maxBytes uint64, admit func(uint64) error, materialize bool) (*EdgeRecord, error) {
 	d, err := decodePageRecord(data, pageEdgeRecord, maxBytes)
 	if err != nil {
 		return nil, err
 	}
 	d.admitAllocation = admit
-	edge := d.edge()
+	edge := decodeNativePageEdge(d, materialize)
 	if err := d.finish(); err != nil {
 		return nil, fmt.Errorf("decode page record: %w", err)
 	}
@@ -161,9 +177,5 @@ func decodePageEdgeAdmitted(data []byte, id, maxBytes uint64, admit func(uint64)
 	if err := ValidateEdgeType(edge.Type); err != nil {
 		return nil, err
 	}
-	properties, err := decodePropertyStorage(edge.Properties)
-	if err != nil {
-		return nil, err
-	}
-	return &EdgeRecord{ID: id, SourceID: edge.SourceID, TargetID: edge.TargetID, Type: edge.Type, Properties: properties}, nil
+	return edge, nil
 }

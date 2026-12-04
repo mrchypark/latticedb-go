@@ -1,0 +1,10 @@
+ok  	github.com/mrchypark/latticedb-go	43.111s
+ok  	github.com/mrchypark/latticedb-go/embedding	(cached)
+ok  	github.com/mrchypark/latticedb-go/internal/benchvector	(cached)
+ok  	github.com/mrchypark/latticedb-go/internal/engine	93.257s
+ok  	github.com/mrchypark/latticedb-go/internal/exporter	3.799s
+ok  	github.com/mrchypark/latticedb-go/internal/pagestore	3.534s
+ok  	github.com/mrchypark/latticedb-go/internal/search	(cached)
+ok  	github.com/mrchypark/latticedb-go/internal/store	21.042s
+ok  	github.com/mrchypark/latticedb-go/scripts	(cached)
+ok  	github.com/mrchypark/latticedb-go/scripts/fts-corpus-go	2.466s

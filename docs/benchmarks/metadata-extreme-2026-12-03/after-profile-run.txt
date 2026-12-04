@@ -1,0 +1,6 @@
+goos: darwin
+goarch: arm64
+pkg: github.com/mrchypark/latticedb-go/internal/engine
+cpu: Apple M3
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_8/mutation_staging_and_commit-2         	       1	  13929082 ns/op	 1457000 B/op	    3721 allocs/op
+PASS

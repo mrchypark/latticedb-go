@@ -2270,14 +2270,6 @@ func walFramesComplete(file *os.File) bool {
 	return true
 }
 
-func loadLatestLegacyWAL(file *os.File) (*persistedState, error) {
-	return loadLatestLegacyWALContext(context.Background(), file, maxWALFrameBytes)
-}
-
-func loadLatestLegacyWALContext(ctx context.Context, file *os.File, maxCanonicalBytes uint64) (*persistedState, error) {
-	return loadLatestLegacyWALContextWithRecoveryBudget(ctx, file, maxCanonicalBytes, &recoveryBudget{})
-}
-
 func loadLatestLegacyWALContextWithRecoveryBudget(ctx context.Context, file *os.File, maxCanonicalBytes uint64, budget *recoveryBudget) (*persistedState, error) {
 	reader := bufio.NewReader(&contextReader{ctx: ctx, reader: file})
 	var latest *persistedState
@@ -3196,6 +3188,16 @@ func persistedPropertyIndexes(indexes PropertyIndexes) []persistedPropertyIndexD
 }
 
 func buildPersistedDelta(graph *GraphState, nextNodeID uint64, nextEdgeID uint64, commitID uint64, changes GraphDelta) (persistedDelta, error) {
+	return buildPersistedDeltaWithMetadataOwnership(graph, nextNodeID, nextEdgeID, commitID, changes, true)
+}
+
+// Page commits encode the delta synchronously before returning to their caller.
+// Their private temporary may borrow metadata bytes; general WAL deltas own them.
+func buildPersistedPageDelta(graph *GraphState, nextNodeID, nextEdgeID, commitID uint64, changes GraphDelta) (persistedDelta, error) {
+	return buildPersistedDeltaWithMetadataOwnership(graph, nextNodeID, nextEdgeID, commitID, changes, false)
+}
+
+func buildPersistedDeltaWithMetadataOwnership(graph *GraphState, nextNodeID, nextEdgeID, commitID uint64, changes GraphDelta, ownMetadata bool) (persistedDelta, error) {
 	if nextNodeID == 0 {
 		nextNodeID = 1
 	}
@@ -3271,21 +3273,27 @@ func buildPersistedDelta(graph *GraphState, nextNodeID uint64, nextEdgeID uint64
 			}
 		}
 	}
-	seenMetadata := make(map[string]struct{}, len(changes.AppMetadata))
+	if len(changes.AppMetadata) != 0 {
+		delta.AppMetadata = make([]persistedAppMetadataChange, 0, len(changes.AppMetadata))
+	}
 	for _, change := range changes.AppMetadata {
 		if len(change.Key) == 0 || len(change.Key) > maxAppMetadataKeyBytes {
 			return persistedDelta{}, errors.New("invalid application metadata key length")
 		}
-		key := string(change.Key)
-		if _, exists := seenMetadata[key]; exists {
-			return persistedDelta{}, errors.New("duplicate application metadata change")
+		key, value := change.Key, change.Value
+		if ownMetadata {
+			key, value = slices.Clone(key), slices.Clone(value)
 		}
-		seenMetadata[key] = struct{}{}
-		delta.AppMetadata = append(delta.AppMetadata, persistedAppMetadataChange{Key: slices.Clone(change.Key), Value: slices.Clone(change.Value), Delete: change.Delete})
+		delta.AppMetadata = append(delta.AppMetadata, persistedAppMetadataChange{Key: key, Value: value, Delete: change.Delete})
 	}
 	slices.SortFunc(delta.AppMetadata, func(left, right persistedAppMetadataChange) int {
 		return bytes.Compare(left.Key, right.Key)
 	})
+	for i := 1; i < len(delta.AppMetadata); i++ {
+		if bytes.Equal(delta.AppMetadata[i-1].Key, delta.AppMetadata[i].Key) {
+			return persistedDelta{}, errors.New("duplicate application metadata change")
+		}
+	}
 	slices.Sort(delta.DeleteNodes)
 	slices.Sort(delta.DeleteEdges)
 	slices.Sort(delta.DeleteFTS)

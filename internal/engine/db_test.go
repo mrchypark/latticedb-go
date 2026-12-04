@@ -1282,13 +1282,29 @@ func TestForegroundUpdateWaitsForCheckpointPublication(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = db.Close() }()
+	db.stopCheckpointWorker()
+	checkpointDone := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseCheckpoint := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(func() {
+		releaseCheckpoint()
+		select {
+		case <-checkpointDone:
+		case <-time.After(time.Second):
+			t.Error("background checkpoint did not finish during cleanup")
+		}
+		_ = db.Close()
+	})
 	if err := db.Update(func(tx *Tx) error {
 		_, err := tx.CreateNode(CreateNodeOptions{})
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
+	go func() {
+		db.runBackgroundCheckpoint()
+		close(checkpointDone)
+	}()
 	select {
 	case <-started:
 	case <-time.After(time.Second):
@@ -1306,7 +1322,7 @@ func TestForegroundUpdateWaitsForCheckpointPublication(t *testing.T) {
 		t.Fatalf("foreground update returned while publication was blocked: %v", err)
 	case <-time.After(25 * time.Millisecond):
 	}
-	close(release)
+	releaseCheckpoint()
 	select {
 	case err := <-committed:
 		if err != nil {

@@ -1,0 +1,27 @@
+File: before-rebuilt.test
+Type: alloc_objects
+Time: 2026-12-04 02:19:17 KST
+Showing nodes accounting for 89299, 100% of 89299 total
+----------------------------------------------------------+-------------
+      flat  flat%   sum%        cum   cum%   calls calls% + context
+----------------------------------------------------------+-------------
+                                             11567   100% |   github.com/mrchypark/latticedb-go/internal/store.(*PageGraph).pageCommit
+      4653  5.21%  5.21%      11567 12.95%                | github.com/mrchypark/latticedb-go/internal/store.buildPersistedDelta
+                                              6914 59.77% |   slices.Clone[go.shape.[]uint8,go.shape.uint8] (inline)
+----------------------------------------------------------+-------------
+                                              6918   100% |   github.com/mrchypark/latticedb-go/internal/engine.(*Tx).preparePageCommit
+      4613  5.17% 10.38%       6918  7.75%                | github.com/mrchypark/latticedb-go/internal/engine.persistedAppMetadataChanges
+                                              2305 33.32% |   slices.Clone[go.shape.[]uint8,go.shape.uint8] (inline)
+----------------------------------------------------------+-------------
+                                             48795   100% |   github.com/mrchypark/latticedb-go/internal/store.(*PageGraph).pageCommit
+      4609  5.16% 15.54%      48795 54.64%                | github.com/mrchypark/latticedb-go/internal/store.(*PageGraph).PutMetadata
+                                             11521 23.61% |   github.com/mrchypark/latticedb-go/internal/pagestore.(*Tx).Get
+                                              9220 18.90% |   github.com/mrchypark/latticedb-go/internal/store.encodePageRecord
+                                              9216 18.89% |   github.com/mrchypark/latticedb-go/internal/store.(*PageGraph).decodeMetadata
+                                              7285 14.93% |   github.com/mrchypark/latticedb-go/internal/pagestore.(*Tx).Delete
+                                              6944 14.23% |   github.com/mrchypark/latticedb-go/internal/pagestore.(*Tx).Put (inline)
+----------------------------------------------------------+-------------
+                                              2305   100% |   github.com/mrchypark/latticedb-go/internal/store.encodePageRecordCapacity
+         0     0% 15.54%       2305  2.58%                | github.com/mrchypark/latticedb-go/internal/store.(*PageGraph).PutMetadata.func1
+                                              2305   100% |   github.com/mrchypark/latticedb-go/internal/store.(*binaryEncoder).bytes
+----------------------------------------------------------+-------------

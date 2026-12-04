@@ -1,0 +1,40 @@
+{
+  "date": "2026-12-03",
+  "timezone": "Asia/Seoul",
+  "base_commit": "d45ed5e9f9f4f93291fcd5ff409099b1e5df3d7c",
+  "worktree_changes": true,
+  "go": "1.27.4",
+  "goos": "darwin",
+  "goarch": "arm64",
+  "gomaxprocs": 2,
+  "nodes": 10000,
+  "edges": 9999,
+  "commit_batch_nodes": 1000,
+  "property_bytes": [
+    0,
+    64,
+    4096
+  ],
+  "cpu_counter": "getrusage(RUSAGE_SELF): user + system; query loop only",
+  "variants": {
+    "cpu-before.test": {
+      "sha256": "2ee7a6e4352e32b1581e8dac0d33c7efa2e654f38361d4d6124c721dabca4e65"
+    },
+    "cpu-native.test": {
+      "sha256": "6325c678897d8cdc18ec2c849d0b59f6d8ffe1ac615228145441acf2b62b58ca"
+    },
+    "cached-native.test": {
+      "sha256": "a42d8ad8275e98c8dc5d29f90c14ea1e87e9fe85905dbce1b628d96f54843343"
+    },
+    "cached-final.test": {
+      "sha256": "adbe600474126ecc2625887be1c47e996bda34813744dfe5c0f228c114b2dc66"
+    },
+    "lookup-before.test": {
+      "sha256": "787772999a91c83e746cf006643feb47abc9f262098bb72b2b89f13d21253c8f"
+    },
+    "lookup-final.test": {
+      "sha256": "f159c4bf0b55388e5874ff1d2a9428167557fc8752503c90e99a8175d3873f7e"
+    }
+  },
+  "control": "Four baseline store files restored from base_commit. Native control overrides topology eligibility to false. See README for scope and sequence."
+}

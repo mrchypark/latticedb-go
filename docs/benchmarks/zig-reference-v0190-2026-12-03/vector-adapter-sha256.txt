@@ -1,0 +1,1 @@
+88fa5971244bd89eae6c3c69472ceefd05b1f452a64687215b19be9f3e2ec97b  scripts/vector-disk-zig.zig

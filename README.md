@@ -241,6 +241,21 @@ File exports reserve a sibling `.latticedb-export-locks` directory for persisten
 
 ## Development
 
+Graph traversal is the primary comparison workload. The [disk graph report](docs/benchmarks/graph-traversal-2026-12-03/README.md)
+covers fixed-hop Cypher paths, ID-anchored traversal, allocations, and a fresh
+Zig reference. CI measures these graph queries before its vector workloads.
+New runs pin the Zig version and commit in [zig-reference.json](scripts/zig-reference.json).
+The [graph performance assessment](docs/maintenance/graph-performance-refactoring-2026-12-03.md)
+prioritizes the next refactoring experiments and their correctness gates.
+The [Relate reference](docs/maintenance/relate-reference-2026-12-03.md) records
+relevant topology/property separation ideas and the different storage model.
+The [direct-decoder measurements](docs/benchmarks/graph-decode-2026-12-03/README.md)
+cover owned page decoding and ID-only anchored traversal on 10K disk nodes.
+The [metadata deletion report](docs/benchmarks/metadata-delete-2026-12-03/README.md)
+records issue #278's allocation cause, fix, safety checks and timing limits.
+The [metadata allocation follow-up](docs/benchmarks/metadata-extreme-2026-12-03/README.md)
+measures borrowed validation, cursor reuse and fewer metadata copies.
+
 Disk-vector measurements and reproducible profiling commands are in the
 [Go/Zig optimization report](docs/benchmarks/vector-build-optimization-2026-10-13/REPORT.md),
 the [CPU/memory follow-up](docs/benchmarks/vector-memory-2026-10-14/REPORT.md),
@@ -266,6 +281,8 @@ for target in FuzzDeserializeGraphState FuzzLoadLatestWALFrames FuzzNestedValueR
   go test ./internal/store -run '^$' -fuzz "^${target}$" -fuzztime=5s -parallel=1
 done
 ```
+
+See the [structure and maintenance review](docs/maintenance/2026-12-02-structure-review.md) for package boundaries and cleanup evidence.
 
 ## License
 

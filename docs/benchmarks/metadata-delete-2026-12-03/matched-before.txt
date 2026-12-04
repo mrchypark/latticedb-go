@@ -1,0 +1,90 @@
+goos: darwin
+goarch: arm64
+pkg: github.com/mrchypark/latticedb-go/internal/engine
+cpu: Apple M3
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_1/mutation_staging_with_rollback-2         	       1	    282916 ns/op	  273120 B/op	    1500 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_1/mutation_staging_with_rollback-2         	       1	    278875 ns/op	  273120 B/op	    1500 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_1/mutation_staging_with_rollback-2         	       1	    325083 ns/op	  273120 B/op	    1500 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_1/mutation_staging_with_rollback-2         	       1	    716041 ns/op	  273120 B/op	    1500 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_1/mutation_staging_with_rollback-2         	       1	    493876 ns/op	  273120 B/op	    1500 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_1/mutation_staging_and_commit-2            	       1	   8196125 ns/op	  853264 B/op	   10000 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_1/mutation_staging_and_commit-2            	       1	   7758000 ns/op	  849456 B/op	    9999 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_1/mutation_staging_and_commit-2            	       1	   7040251 ns/op	  850032 B/op	    9999 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_1/mutation_staging_and_commit-2            	       1	   7915875 ns/op	  850672 B/op	    9999 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_1/mutation_staging_and_commit-2            	       1	   8106750 ns/op	  851312 B/op	    9999 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_8/mutation_staging_with_rollback-2         	       1	    873083 ns/op	  739600 B/op	    3652 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_8/mutation_staging_with_rollback-2         	       1	    680376 ns/op	  739600 B/op	    3652 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_8/mutation_staging_with_rollback-2         	       1	    574167 ns/op	  739600 B/op	    3652 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_8/mutation_staging_with_rollback-2         	       1	    520541 ns/op	  739600 B/op	    3652 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_8/mutation_staging_with_rollback-2         	       1	    533958 ns/op	  739600 B/op	    3652 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_8/mutation_staging_and_commit-2            	       1	   9800500 ns/op	 3946776 B/op	   48046 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_8/mutation_staging_and_commit-2            	       1	  10009708 ns/op	 3930472 B/op	   48045 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_8/mutation_staging_and_commit-2            	       1	  10218667 ns/op	 3931032 B/op	   48045 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_8/mutation_staging_and_commit-2            	       1	   9676417 ns/op	 3931672 B/op	   48045 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_8/mutation_staging_and_commit-2            	       1	   9906041 ns/op	 3932312 B/op	   48045 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_1/mutation_staging_with_rollback-2         	       1	     39084 ns/op	   54296 B/op	     311 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_1/mutation_staging_with_rollback-2         	       1	     43293 ns/op	   54296 B/op	     311 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_1/mutation_staging_with_rollback-2         	       1	     31416 ns/op	   54296 B/op	     311 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_1/mutation_staging_with_rollback-2         	       1	     26167 ns/op	   54296 B/op	     311 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_1/mutation_staging_with_rollback-2         	       1	     31874 ns/op	   54296 B/op	     311 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_1/mutation_staging_and_commit-2            	       1	   7141250 ns/op	  148320 B/op	    1554 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_1/mutation_staging_and_commit-2            	       1	   4806917 ns/op	  149120 B/op	    1555 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_1/mutation_staging_and_commit-2            	       1	   6652874 ns/op	  149696 B/op	    1555 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_1/mutation_staging_and_commit-2            	       1	   5999624 ns/op	  150336 B/op	    1555 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_1/mutation_staging_and_commit-2            	       1	   6003083 ns/op	  150976 B/op	    1555 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_8/mutation_staging_with_rollback-2         	       1	    144999 ns/op	  162880 B/op	     960 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_8/mutation_staging_with_rollback-2         	       1	    309958 ns/op	  162880 B/op	     960 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_8/mutation_staging_with_rollback-2         	       1	     97792 ns/op	  162880 B/op	     960 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_8/mutation_staging_with_rollback-2         	       1	    116083 ns/op	  162880 B/op	     960 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_8/mutation_staging_with_rollback-2         	       1	     83792 ns/op	  162880 B/op	     960 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_8/mutation_staging_and_commit-2            	       1	   4782000 ns/op	  487856 B/op	    5835 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_8/mutation_staging_and_commit-2            	       1	   6873626 ns/op	  488768 B/op	    5836 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_8/mutation_staging_and_commit-2            	       1	   7596458 ns/op	  489344 B/op	    5836 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_8/mutation_staging_and_commit-2            	       1	   6871375 ns/op	  489984 B/op	    5836 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_8/mutation_staging_and_commit-2            	       1	   8113917 ns/op	  490624 B/op	    5836 allocs/op
+PASS
+goos: darwin
+goarch: arm64
+pkg: github.com/mrchypark/latticedb-go/internal/engine
+cpu: Apple M3
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_1/mutation_staging_with_rollback-2         	       1	    184084 ns/op	  273120 B/op	    1500 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_1/mutation_staging_with_rollback-2         	       1	    188042 ns/op	  273120 B/op	    1500 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_1/mutation_staging_with_rollback-2         	       1	    197084 ns/op	  273120 B/op	    1500 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_1/mutation_staging_with_rollback-2         	       1	    221208 ns/op	  273120 B/op	    1500 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_1/mutation_staging_with_rollback-2         	       1	    563584 ns/op	  273120 B/op	    1500 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_1/mutation_staging_and_commit-2            	       1	   5361625 ns/op	  853264 B/op	   10000 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_1/mutation_staging_and_commit-2            	       1	   7363792 ns/op	  849456 B/op	    9999 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_1/mutation_staging_and_commit-2            	       1	   5336999 ns/op	  850032 B/op	    9999 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_1/mutation_staging_and_commit-2            	       1	   6967708 ns/op	  850672 B/op	    9999 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_1/mutation_staging_and_commit-2            	       1	   6096876 ns/op	  851312 B/op	    9999 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_8/mutation_staging_with_rollback-2         	       1	    968043 ns/op	  739600 B/op	    3652 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_8/mutation_staging_with_rollback-2         	       1	   5103667 ns/op	  739600 B/op	    3652 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_8/mutation_staging_with_rollback-2         	       1	   1070084 ns/op	  739600 B/op	    3652 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_8/mutation_staging_with_rollback-2         	       1	   1795750 ns/op	  739600 B/op	    3652 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_8/mutation_staging_with_rollback-2         	       1	    992500 ns/op	  739600 B/op	    3652 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_8/mutation_staging_and_commit-2            	       1	  16360250 ns/op	 3947000 B/op	   48048 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_8/mutation_staging_and_commit-2            	       1	  45234750 ns/op	 3930456 B/op	   48045 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_8/mutation_staging_and_commit-2            	       1	  14145124 ns/op	 3931032 B/op	   48045 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_8/mutation_staging_and_commit-2            	       1	 118727207 ns/op	 3931672 B/op	   48045 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_8/mutation_staging_and_commit-2            	       1	  19426667 ns/op	 3924072 B/op	   48041 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_1/mutation_staging_with_rollback-2         	       1	    101334 ns/op	   54296 B/op	     311 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_1/mutation_staging_with_rollback-2         	       1	    209376 ns/op	   54296 B/op	     311 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_1/mutation_staging_with_rollback-2         	       1	     72376 ns/op	   54296 B/op	     311 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_1/mutation_staging_with_rollback-2         	       1	     69500 ns/op	   54296 B/op	     311 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_1/mutation_staging_with_rollback-2         	       1	     85166 ns/op	   54296 B/op	     311 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_1/mutation_staging_and_commit-2            	       1	   4822791 ns/op	  148320 B/op	    1554 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_1/mutation_staging_and_commit-2            	       1	   3825209 ns/op	  149120 B/op	    1555 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_1/mutation_staging_and_commit-2            	       1	  10747541 ns/op	  149696 B/op	    1555 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_1/mutation_staging_and_commit-2            	       1	   3214291 ns/op	  150336 B/op	    1555 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_1/mutation_staging_and_commit-2            	       1	   3928166 ns/op	  150976 B/op	    1555 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_8/mutation_staging_with_rollback-2         	       1	    225166 ns/op	  162880 B/op	     960 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_8/mutation_staging_with_rollback-2         	       1	    180917 ns/op	  162880 B/op	     960 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_8/mutation_staging_with_rollback-2         	       1	    176000 ns/op	  162880 B/op	     960 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_8/mutation_staging_with_rollback-2         	       1	    174958 ns/op	  162880 B/op	     960 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_8/mutation_staging_with_rollback-2         	       1	    125626 ns/op	  162880 B/op	     960 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_8/mutation_staging_and_commit-2            	       1	   5866625 ns/op	  487856 B/op	    5835 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_8/mutation_staging_and_commit-2            	       1	   6919042 ns/op	  488768 B/op	    5836 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_8/mutation_staging_and_commit-2            	       1	   6116458 ns/op	  489344 B/op	    5836 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_8/mutation_staging_and_commit-2            	       1	   7604000 ns/op	  489984 B/op	    5836 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_8/mutation_staging_and_commit-2            	       1	   6102834 ns/op	  490624 B/op	    5836 allocs/op
+PASS

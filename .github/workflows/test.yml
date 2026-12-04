@@ -3,12 +3,36 @@ name: test
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+# Keep PR merge-ref tests independent of branch and release-tag tests.
+concurrency:
+  group: test-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    outputs:
+      run_tests: ${{ steps.gate.outputs.run_tests }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci-test-gate.sh
   test:
+    needs: changes
+    if: always() && (needs.changes.result != 'success' || needs.changes.outputs.run_tests != 'false')
     strategy:
       fail-fast: false
       matrix:
@@ -21,6 +45,9 @@ jobs:
           go-version-file: go.mod
           cache: false
       - run: go test ./...
+      - name: Test CI selection policy
+        if: runner.os == 'Linux'
+        run: python3 scripts/test_ci_test_gate.py
       - name: Test FTS corpus evaluation tools
         run: python scripts/test_fts_corpus.py
       - run: go test ./...

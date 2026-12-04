@@ -1,0 +1,13 @@
+File: before-4k.test
+Type: alloc_objects
+Time: 2026-12-03 19:13:59 KST
+Showing nodes accounting for 103146, 100% of 103146 total
+----------------------------------------------------------+-------------
+      flat  flat%   sum%        cum   cum%   calls calls% + context
+----------------------------------------------------------+-------------
+                                             16501   100% |   github.com/mrchypark/latticedb-go/internal/store.(*PageGraph).PutMetadata
+         0     0%     0%      16501 16.00%                | github.com/mrchypark/latticedb-go/internal/pagestore.(*Tx).Delete
+                                              7285 44.15% |   go.etcd.io/bbolt.(*Bucket).Delete
+                                              6912 41.89% |   go.etcd.io/bbolt.(*Bucket).Get
+                                              2304 13.96% |   github.com/mrchypark/latticedb-go/internal/pagestore.(*Tx).mutationWork
+----------------------------------------------------------+-------------

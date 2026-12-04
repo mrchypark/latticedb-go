@@ -1,0 +1,11 @@
+Final candidate checks (after separating the delete digest path):
+
+go test ./...
+go test -race ./internal/pagestore ./internal/store
+go test -race ./internal/engine -run 'Test(Metadata|.*AppMetadata|.*Page.*|.*Ordered.*|.*Savepoint.*)' -count=1
+go vet ./...
+(cd conformance/go && go test -race ./...)
+GOOS=js GOARCH=wasm go test -c -o /tmp/pagestore-wasm.test ./internal/pagestore
+git diff --check
+
+The engine race command selects metadata, page, ordered-update and savepoint tests. It is not a full engine race run.

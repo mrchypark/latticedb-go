@@ -1,0 +1,19 @@
+nodes=10000 persisted_path=/tmp/latticedb-graph-20261203/zig-final.db
+GRAPH_DISK_V1 name=one_hop rows=9999 repeat=1 elapsed_ns=146688667
+GRAPH_DISK_V1 name=one_hop rows=9999 repeat=2 elapsed_ns=148613750
+GRAPH_DISK_V1 name=one_hop rows=9999 repeat=3 elapsed_ns=49003958
+GRAPH_DISK_V1 name=two_hop rows=9998 repeat=1 elapsed_ns=210319375
+GRAPH_DISK_V1 name=two_hop rows=9998 repeat=2 elapsed_ns=90535833
+GRAPH_DISK_V1 name=two_hop rows=9998 repeat=3 elapsed_ns=60868416
+GRAPH_DISK_V1 name=anchored_one_hop rows=1 repeat=1 elapsed_ns=55333
+GRAPH_DISK_V1 name=anchored_one_hop rows=1 repeat=2 elapsed_ns=20250
+GRAPH_DISK_V1 name=anchored_one_hop rows=1 repeat=3 elapsed_ns=17167
+GRAPH_DISK_V1 name=anchored_two_hop rows=1 repeat=1 elapsed_ns=3792
+GRAPH_DISK_V1 name=anchored_two_hop rows=1 repeat=2 elapsed_ns=3291
+GRAPH_DISK_V1 name=anchored_two_hop rows=1 repeat=3 elapsed_ns=3042
+GRAPH_DISK_V1 name=anchored_one_hop_ordered rows=1 repeat=1 elapsed_ns=13834
+GRAPH_DISK_V1 name=anchored_one_hop_ordered rows=1 repeat=2 elapsed_ns=3333
+GRAPH_DISK_V1 name=anchored_one_hop_ordered rows=1 repeat=3 elapsed_ns=2417
+GRAPH_DISK_V1 name=anchored_two_hop_ordered rows=1 repeat=1 elapsed_ns=3875
+GRAPH_DISK_V1 name=anchored_two_hop_ordered rows=1 repeat=2 elapsed_ns=3292
+GRAPH_DISK_V1 name=anchored_two_hop_ordered rows=1 repeat=3 elapsed_ns=3083

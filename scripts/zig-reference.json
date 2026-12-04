@@ -1,0 +1,9 @@
+{
+  "repository": "jeffhajewski/latticedb",
+  "tag": "v0.19.0",
+  "commit": "474aa800264bc73d5b116369807ec53a9db23574",
+  "version": "0.19.0",
+  "zig_version": "0.16.0",
+  "new_database_format": 5,
+  "id_keys": "big"
+}

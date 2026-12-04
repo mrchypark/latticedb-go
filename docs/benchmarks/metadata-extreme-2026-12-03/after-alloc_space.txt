@@ -1,0 +1,103 @@
+File: after.test
+Type: alloc_space
+Time: 2026-12-04 02:23:22 KST
+Showing nodes accounting for 6487.80kB, 95.85% of 6768.76kB total
+Dropped 363 nodes (cum <= 33.84kB)
+      flat  flat%   sum%        cum   cum%
+ 1236.84kB 18.27% 18.27%  1236.84kB 18.27%  bytes.growSlice
+  692.03kB 10.22% 28.50%   692.03kB 10.22%  go.etcd.io/bbolt.Open.func2
+  599.25kB  8.85% 37.35%   599.25kB  8.85%  go.etcd.io/bbolt.(*node).put
+  444.87kB  6.57% 43.92%   610.84kB  9.02%  github.com/mrchypark/latticedb-go/internal/engine.(*Tx).deleteAppMetadata
+  444.87kB  6.57% 50.49%   813.90kB 12.02%  github.com/mrchypark/latticedb-go/internal/engine.(*Tx).putAppMetadata
+  383.35kB  5.66% 56.16%   581.91kB  8.60%  github.com/mrchypark/latticedb-go/internal/engine.newAppMetadataDeleteFixture
+     312kB  4.61% 60.77%      312kB  4.61%  github.com/mrchypark/latticedb-go/internal/engine.persistedAppMetadataChanges.func1 (inline)
+     256kB  3.78% 64.55%      568kB  8.39%  github.com/mrchypark/latticedb-go/internal/engine.persistedAppMetadataChanges
+     256kB  3.78% 68.33%      256kB  3.78%  github.com/mrchypark/latticedb-go/internal/store.buildPersistedDeltaWithMetadataOwnership
+  252.44kB  3.73% 72.06%   685.19kB 10.12%  github.com/mrchypark/latticedb-go/internal/store.encodePageRecordCapacity
+  210.67kB  3.11% 75.17%   222.67kB  3.29%  github.com/mrchypark/latticedb-go/internal/store.(*AppMetadata).Set
+  177.06kB  2.62% 77.79%   177.06kB  2.62%  go.etcd.io/bbolt/internal/common.ReadInodeFromPage
+  163.67kB  2.42% 80.21%   163.67kB  2.42%  maps.clone
+  144.25kB  2.13% 82.34%  1381.09kB 20.40%  bytes.(*Buffer).grow
+  144.12kB  2.13% 84.47%   144.12kB  2.13%  slices.Clone[go.shape.[]uint8,go.shape.uint8] (inline)
+  144.06kB  2.13% 86.60%   144.06kB  2.13%  github.com/mrchypark/latticedb-go/internal/engine.appMetadataDeletePayload (inline)
+  111.30kB  1.64% 88.24%   111.30kB  1.64%  go.etcd.io/bbolt.(*Cursor).search
+   73.84kB  1.09% 89.33%    73.84kB  1.09%  go.etcd.io/bbolt.cloneBytes (inline)
+   72.19kB  1.07% 90.40%    72.19kB  1.07%  regexp/syntax.(*compiler).inst (inline)
+   72.03kB  1.06% 91.46%  1704.45kB 25.18%  github.com/mrchypark/latticedb-go/internal/store.(*PageGraph).PutMetadata
+   54.43kB   0.8% 92.27%    55.63kB  0.82%  fmt.Sprintf
+   54.02kB   0.8% 93.06%   867.92kB 12.82%  github.com/mrchypark/latticedb-go/internal/engine.(*Tx).PutAppMetadata
+      54kB   0.8% 93.86%   664.84kB  9.82%  github.com/mrchypark/latticedb-go/internal/engine.(*Tx).DeleteAppMetadata
+   40.28kB   0.6% 94.46%    40.28kB   0.6%  regexp.onePassCopy
+   35.55kB  0.53% 94.98%   212.62kB  3.14%  go.etcd.io/bbolt.(*Bucket).node
+   17.50kB  0.26% 95.24%    52.42kB  0.77%  github.com/mrchypark/latticedb-go/internal/store.NewGraphState
+      12kB  0.18% 95.42%   175.67kB  2.60%  github.com/mrchypark/latticedb-go/internal/store.(*AppMetadata).writableBucket
+    9.70kB  0.14% 95.56%   702.65kB 10.38%  go.etcd.io/bbolt.(*Tx).allocate
+    7.16kB  0.11% 95.67%    96.37kB  1.42%  github.com/mrchypark/latticedb-go/internal/engine.openPageDB
+    5.33kB 0.079% 95.75%   178.62kB  2.64%  regexp.compile
+    3.80kB 0.056% 95.80%   142.52kB  2.11%  testing.(*B).Run
+    1.06kB 0.016% 95.82%  2915.94kB 43.08%  github.com/mrchypark/latticedb-go/internal/store.(*PageGraph).pageCommit
+    0.83kB 0.012% 95.83%    47.95kB  0.71%  testing.runBenchmarks
+    0.25kB 0.0037% 95.83%  6703.73kB 99.04%  testing.(*B).runN
+    0.23kB 0.0033% 95.84%   763.72kB 11.28%  go.etcd.io/bbolt.(*Bucket).spill
+    0.20kB 0.003% 95.84%   757.33kB 11.19%  github.com/mrchypark/latticedb-go/internal/engine.BenchmarkAppMetadataPruneDeleteDisk.func1
+    0.12kB 0.0018% 95.84%    76.83kB  1.14%  github.com/mrchypark/latticedb-go/internal/engine.BenchmarkAppMetadataPruneDeleteDisk
+    0.12kB 0.0018% 95.84%   948.31kB 14.01%  github.com/mrchypark/latticedb-go/internal/store.writeBinaryWALPayload
+    0.07kB 0.001% 95.85%   694.60kB 10.26%  github.com/mrchypark/latticedb-go/internal/pagestore.(*Tx).put
+    0.07kB 0.001% 95.85%    63.99kB  0.95%  testing.(*M).Run
+    0.06kB 0.00092% 95.85%  2918.39kB 43.12%  github.com/mrchypark/latticedb-go/internal/engine.(*Tx).applyPageCommit
+    0.05kB 0.00069% 95.85%  3749.84kB 55.40%  github.com/mrchypark/latticedb-go/internal/engine.(*Tx).commitPreparedPages
+    0.05kB 0.00069% 95.85%   830.12kB 12.26%  github.com/mrchypark/latticedb-go/internal/engine.(*Tx).publishPageCommitLocked
+    0.05kB 0.00069% 95.85%   761.23kB 11.25%  go.etcd.io/bbolt.(*node).spill
+         0     0% 95.85%  1380.78kB 20.40%  bytes.(*Buffer).Write
+         0     0% 95.85%  5856.79kB 86.53%  github.com/mrchypark/latticedb-go/internal/engine.(*DB).Update (inline)
+         0     0% 95.85%  5856.79kB 86.53%  github.com/mrchypark/latticedb-go/internal/engine.(*DB).updateContext
+         0     0% 95.85%  4320.34kB 63.83%  github.com/mrchypark/latticedb-go/internal/engine.(*Tx).commitInternalContext
+         0     0% 95.85%  4320.34kB 63.83%  github.com/mrchypark/latticedb-go/internal/engine.(*Tx).commitPages
+         0     0% 95.85%   570.50kB  8.43%  github.com/mrchypark/latticedb-go/internal/engine.(*Tx).preparePageCommit
+         0     0% 95.85%  5858.19kB 86.55%  github.com/mrchypark/latticedb-go/internal/engine.BenchmarkAppMetadataPruneDeleteDisk.func1.3
+         0     0% 95.85%   108.41kB  1.60%  github.com/mrchypark/latticedb-go/internal/engine.Open (inline)
+         0     0% 95.85%   108.41kB  1.60%  github.com/mrchypark/latticedb-go/internal/engine.OpenContext
+         0     0% 95.85%  5858.19kB 86.55%  github.com/mrchypark/latticedb-go/internal/engine.benchmarkAppMetadataDeletePhase
+         0     0% 95.85%   664.84kB  9.82%  github.com/mrchypark/latticedb-go/internal/engine.benchmarkAppMetadataDeletePhase.func1
+         0     0% 95.85%   664.84kB  9.82%  github.com/mrchypark/latticedb-go/internal/engine.deleteAppMetadataFixture (inline)
+         0     0% 95.85%  4433.94kB 65.51%  github.com/mrchypark/latticedb-go/internal/engine.seedAppMetadataDeleteFixture
+         0     0% 95.85%   867.92kB 12.82%  github.com/mrchypark/latticedb-go/internal/engine.seedAppMetadataDeleteFixture.func1
+         0     0% 95.85%   824.82kB 12.19%  github.com/mrchypark/latticedb-go/internal/pagestore.(*Tx).Commit
+         0     0% 95.85%   207.94kB  3.07%  github.com/mrchypark/latticedb-go/internal/pagestore.(*Tx).DeleteChecked
+         0     0% 95.85%   686.16kB 10.14%  github.com/mrchypark/latticedb-go/internal/pagestore.(*Tx).PutOwned (inline)
+         0     0% 95.85%    54.02kB   0.8%  github.com/mrchypark/latticedb-go/internal/pagestore.(*Tx).ReadBounded
+         0     0% 95.85%   163.67kB  2.42%  github.com/mrchypark/latticedb-go/internal/store.(*AppMetadata).Delete
+         0     0% 95.85%  2915.94kB 43.08%  github.com/mrchypark/latticedb-go/internal/store.(*PageGraph).PageCommit
+         0     0% 95.85%   288.12kB  4.26%  github.com/mrchypark/latticedb-go/internal/store.(*PageGraph).PutMetadata.func2
+         0     0% 95.85%   207.94kB  3.07%  github.com/mrchypark/latticedb-go/internal/store.(*PageGraph).deleteMetadata
+         0     0% 95.85%    46.66kB  0.69%  github.com/mrchypark/latticedb-go/internal/store.(*PageGraph).loadGraph
+         0     0% 95.85%  1235.75kB 18.26%  github.com/mrchypark/latticedb-go/internal/store.(*binaryEncoder).bytes
+         0     0% 95.85%   948.19kB 14.01%  github.com/mrchypark/latticedb-go/internal/store.(*binaryEncoder).delta
+         0     0% 95.85%   947.88kB 14.00%  github.com/mrchypark/latticedb-go/internal/store.(*binaryEncoder).delta.func1
+         0     0% 95.85%  1236.38kB 18.27%  github.com/mrchypark/latticedb-go/internal/store.(*binaryEncoder).write
+         0     0% 95.85%      256kB  3.78%  github.com/mrchypark/latticedb-go/internal/store.buildPersistedPageDelta (inline)
+         0     0% 95.85%   947.88kB 14.00%  github.com/mrchypark/latticedb-go/internal/store.encodeBinarySlice[go.shape.struct { Key []uint8 "json:\"key\""; Value []uint8 "json:\"value,omitempty\""; Delete bool "json:\"delete,omitempty\"" }]
+         0     0% 95.85%   685.19kB 10.12%  github.com/mrchypark/latticedb-go/internal/store.encodePageRecord
+         0     0% 95.85%   685.19kB 10.12%  github.com/mrchypark/latticedb-go/internal/store.encodePageRecordBounded (inline)
+         0     0% 95.85%    54.77kB  0.81%  go.etcd.io/bbolt.(*Bucket).Get
+         0     0% 95.85%   688.87kB 10.18%  go.etcd.io/bbolt.(*Bucket).Put
+         0     0% 95.85%   207.74kB  3.07%  go.etcd.io/bbolt.(*Cursor).Delete
+         0     0% 95.85%   212.62kB  3.14%  go.etcd.io/bbolt.(*Cursor).node
+         0     0% 95.85%   111.30kB  1.64%  go.etcd.io/bbolt.(*Cursor).seek
+         0     0% 95.85%   692.95kB 10.24%  go.etcd.io/bbolt.(*DB).allocate
+         0     0% 95.85%   823.63kB 12.17%  go.etcd.io/bbolt.(*Tx).Commit
+         0     0% 95.85%   207.30kB  3.06%  go.etcd.io/bbolt.(*node).childAt
+         0     0% 95.85%   177.06kB  2.62%  go.etcd.io/bbolt.(*node).read
+         0     0% 95.85%    63.99kB  0.95%  main.main
+         0     0% 95.85%   163.67kB  2.42%  maps.Clone[go.shape.map[string][]uint8,go.shape.string,go.shape.[]uint8] (inline)
+         0     0% 95.85%   178.62kB  2.64%  regexp.Compile (inline)
+         0     0% 95.85%    72.88kB  1.08%  regexp.compileOnePass
+         0     0% 95.85%    65.97kB  0.97%  regexp/syntax.(*compiler).compile
+         0     0% 95.85%    63.47kB  0.94%  regexp/syntax.(*compiler).rune
+         0     0% 95.85%    73.59kB  1.09%  regexp/syntax.Compile
+         0     0% 95.85%    63.99kB  0.95%  runtime.main
+         0     0% 95.85%   696.67kB 10.29%  sync.(*Pool).Get
+         0     0% 95.85%  6700.75kB 99.00%  testing.(*B).run1.func1
+         0     0% 95.85%   161.29kB  2.38%  testing.(*matcher).fullName
+         0     0% 95.85%   147.90kB  2.19%  testing.simpleMatch.matches
+         0     0% 95.85%   180.35kB  2.66%  testing/internal/testdeps.TestDeps.MatchString

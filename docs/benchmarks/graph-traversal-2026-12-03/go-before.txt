@@ -1,0 +1,24 @@
+goos: darwin
+goarch: arm64
+pkg: github.com/mrchypark/latticedb-go
+cpu: Apple M3
+BenchmarkGraphTraversalDisk/one_hop-2         	       3	 196867458 ns/op	25818258 B/op	  549923 allocs/op
+BenchmarkGraphTraversalDisk/one_hop-2         	       3	 214793931 ns/op	25818450 B/op	  549923 allocs/op
+BenchmarkGraphTraversalDisk/one_hop-2         	       3	  79990542 ns/op	25818290 B/op	  549923 allocs/op
+BenchmarkGraphTraversalDisk/two_hop-2         	       3	 276939264 ns/op	58519901 B/op	 1309925 allocs/op
+BenchmarkGraphTraversalDisk/two_hop-2         	       3	 217541514 ns/op	58519544 B/op	 1309922 allocs/op
+BenchmarkGraphTraversalDisk/two_hop-2         	       3	 194596861 ns/op	58519688 B/op	 1309922 allocs/op
+BenchmarkGraphTraversalDisk/anchored_one_hop-2         	       3	  62565333 ns/op	22550701 B/op	  530166 allocs/op
+BenchmarkGraphTraversalDisk/anchored_one_hop-2         	       3	  81388431 ns/op	22550701 B/op	  530166 allocs/op
+BenchmarkGraphTraversalDisk/anchored_one_hop-2         	       3	  92180222 ns/op	22550701 B/op	  530166 allocs/op
+BenchmarkGraphTraversalDisk/anchored_two_hop-2         	       3	 186033680 ns/op	55252309 B/op	 1290167 allocs/op
+BenchmarkGraphTraversalDisk/anchored_two_hop-2         	       3	 220560125 ns/op	55252232 B/op	 1290166 allocs/op
+BenchmarkGraphTraversalDisk/anchored_two_hop-2         	       3	 206113653 ns/op	55252298 B/op	 1290167 allocs/op
+BenchmarkGraphTraversalDisk/anchored_one_hop_ordered-2 	       3	   1268333 ns/op	  168466 B/op	   10188 allocs/op
+BenchmarkGraphTraversalDisk/anchored_one_hop_ordered-2 	       3	   1402305 ns/op	  168466 B/op	   10188 allocs/op
+BenchmarkGraphTraversalDisk/anchored_one_hop_ordered-2 	       3	    686528 ns/op	  168466 B/op	   10188 allocs/op
+BenchmarkGraphTraversalDisk/anchored_two_hop_ordered-2 	       3	   1664444 ns/op	  333544 B/op	   20298 allocs/op
+BenchmarkGraphTraversalDisk/anchored_two_hop_ordered-2 	       3	   1698222 ns/op	  333544 B/op	   20298 allocs/op
+BenchmarkGraphTraversalDisk/anchored_two_hop_ordered-2 	       3	   1715944 ns/op	  333544 B/op	   20298 allocs/op
+PASS
+ok  	github.com/mrchypark/latticedb-go	14.751s

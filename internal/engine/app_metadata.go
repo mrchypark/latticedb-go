@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"fmt"
 	"math"
 	"slices"
@@ -81,15 +82,39 @@ func validateAppMetadataKey(key []byte) error {
 }
 
 func persistedAppMetadataChanges(changes map[string]appMetadataChange) []store.AppMetadataChange {
-	keys := make([]string, 0, len(changes))
-	for key := range changes {
-		keys = append(keys, key)
+	// Pack owned bytes into bounded blocks instead of one allocation per key.
+	const blockLimit = 64 << 10
+	capacity := 0
+	for key, change := range changes {
+		capacity += min(len(key), blockLimit-capacity)
+		capacity += min(len(change.value), blockLimit-capacity)
+		if capacity == blockLimit {
+			break
+		}
 	}
-	slices.Sort(keys)
-	result := make([]store.AppMetadataChange, 0, len(keys))
-	for _, key := range keys {
-		change := changes[key]
-		result = append(result, store.AppMetadataChange{Key: []byte(key), Value: slices.Clone(change.value), Delete: change.delete})
+	var block []byte
+	take := func(size int) []byte {
+		if size == 0 {
+			return []byte{}
+		}
+		if cap(block)-len(block) < size {
+			block = make([]byte, 0, max(capacity, size))
+		}
+		start := len(block)
+		block = block[:start+size]
+		return block[start:len(block):len(block)]
 	}
+	result := make([]store.AppMetadataChange, 0, len(changes))
+	for key, change := range changes {
+		ownedKey := take(len(key))
+		copy(ownedKey, key)
+		var ownedValue []byte
+		if change.value != nil {
+			ownedValue = take(len(change.value))
+			copy(ownedValue, change.value)
+		}
+		result = append(result, store.AppMetadataChange{Key: ownedKey, Value: ownedValue, Delete: change.delete})
+	}
+	slices.SortFunc(result, func(a, b store.AppMetadataChange) int { return bytes.Compare(a.Key, b.Key) })
 	return result
 }

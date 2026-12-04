@@ -1,0 +1,37 @@
+{
+  "internal/engine/app_metadata.go": {
+    "before": "577c31a932ff6781ea9ddb3b255901b33849541222de03874c64a90bb9cb6c8f",
+    "after": "4125ef31539d2b08b3a1dc82baefe68d84f76e9f17b27e787041a16dedb57e4c"
+  },
+  "internal/store/app_metadata.go": {
+    "before": "d6ca12d8be862659012c76867db46c6b4218a79215307b60e3862256fd6d5c1e",
+    "after": "39d9894108a05039884d871b206567ca9cee0e6643c9036259d2e4035b0fe7c8"
+  },
+  "internal/store/page_metadata.go": {
+    "before": "05840916c4a514806776044b58f645b3cd5199233ce9e50d829112a81d30b7af",
+    "after": "a780eab771361cd9572d40e9d875f6822e53069cb7d875020b1d6fba380b9ddc"
+  },
+  "internal/store/recovery.go": {
+    "before": "7bf6d0f29beff14646c74ba49a5356cad5873eb38960fe0d08b3ee3e8325b85f",
+    "after": "e82edc1363e281be740c28bf68df68107809818e5f9590e4ece227e22c626517"
+  },
+  "internal/store/page_commit.go": {
+    "before": "b3683e8cd59ae65676d07e7b9271b88d7a3fcb7cef4359a05a8af9d0b0c986ac",
+    "after": "c7a59df051c4451592d4126b6eb353fb9298d3466a8a7f0cc8c327b9035bd25b"
+  },
+  "internal/pagestore/delete_checked.go": {
+    "after": "07d7364dced5f4a70f230f17c328bdc650d76ae2dbeb2459862b9ef4e976f1e8"
+  },
+  "internal/pagestore/delete_checked_unsupported.go": {
+    "after": "b44117994004b5ee7be288753baa3683d5e33fbd3c7b1ea5a8691fb18a765e30"
+  },
+  "internal/engine/app_metadata_delete_benchmark_test.go": {
+    "unchanged": "aee570a717dc697e726ba87648220ca484a9692aa0a137eec38df2eddf609073"
+  },
+  "before-rebuilt.test": {
+    "binary": "172c9c6e5e4e529e34173b9d90eb64d862390417c01ee36151e18fd4bdd87897"
+  },
+  "after.test": {
+    "binary": "5e31d001842f56d5fe5f90fb19d15e94cb781d35c0a1880021834da6f1ff472c"
+  }
+}

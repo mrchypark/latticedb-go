@@ -1,0 +1,50 @@
+goos: darwin
+goarch: arm64
+pkg: github.com/mrchypark/latticedb-go/internal/engine
+cpu: Apple M3
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_1/mutation_staging_and_commit-2         	       1	  15640292 ns/op	  803056 B/op	    8463 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_1/mutation_staging_and_commit-2         	       1	   9696458 ns/op	  804184 B/op	    8458 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_1/mutation_staging_and_commit-2         	       1	  27592667 ns/op	  802616 B/op	    8456 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_1/mutation_staging_and_commit-2         	       1	  25058458 ns/op	  803224 B/op	    8456 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_1/mutation_staging_and_commit-2         	       1	  18845709 ns/op	  803960 B/op	    8456 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_8/mutation_staging_and_commit-2         	       1	  62850125 ns/op	 3500760 B/op	   38830 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_8/mutation_staging_and_commit-2         	       1	  23087416 ns/op	 3503288 B/op	   38824 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_8/mutation_staging_and_commit-2         	       1	  27700167 ns/op	 3494064 B/op	   38818 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_8/mutation_staging_and_commit-2         	       1	  32659709 ns/op	 3502912 B/op	   38822 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_8/mutation_staging_and_commit-2         	       1	  22381834 ns/op	 3495408 B/op	   38818 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_1/mutation_staging_and_commit-2         	       1	  17777166 ns/op	  141152 B/op	    1359 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_1/mutation_staging_and_commit-2         	       1	  20550959 ns/op	  142088 B/op	    1358 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_1/mutation_staging_and_commit-2         	       1	  11955417 ns/op	  142248 B/op	    1356 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_1/mutation_staging_and_commit-2         	       1	   6169792 ns/op	  142856 B/op	    1356 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_1/mutation_staging_and_commit-2         	       1	   7467125 ns/op	  143592 B/op	    1356 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_8/mutation_staging_and_commit-2         	       1	   8010959 ns/op	  461312 B/op	    4970 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_8/mutation_staging_and_commit-2         	       1	   9748376 ns/op	  462344 B/op	    4967 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_8/mutation_staging_and_commit-2         	       1	   8635042 ns/op	  461928 B/op	    4965 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_8/mutation_staging_and_commit-2         	       1	   9634125 ns/op	  462536 B/op	    4965 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_8/mutation_staging_and_commit-2         	       1	   8433667 ns/op	  463272 B/op	    4965 allocs/op
+PASS
+goos: darwin
+goarch: arm64
+pkg: github.com/mrchypark/latticedb-go/internal/engine
+cpu: Apple M3
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_1/mutation_staging_and_commit-2         	       1	   8877084 ns/op	  803056 B/op	    8463 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_1/mutation_staging_and_commit-2         	       1	   9756042 ns/op	  804184 B/op	    8458 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_1/mutation_staging_and_commit-2         	       1	  18965125 ns/op	  802616 B/op	    8456 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_1/mutation_staging_and_commit-2         	       1	  16996708 ns/op	  803224 B/op	    8456 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_1/mutation_staging_and_commit-2         	       1	   7872043 ns/op	  803960 B/op	    8456 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_8/mutation_staging_and_commit-2         	       1	  20962209 ns/op	 3500648 B/op	   38829 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_8/mutation_staging_and_commit-2         	       1	  15591667 ns/op	 3511040 B/op	   38824 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_8/mutation_staging_and_commit-2         	       1	  19882791 ns/op	 3502528 B/op	   38824 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_8/mutation_staging_and_commit-2         	       1	  27832084 ns/op	 3502912 B/op	   38822 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_1/batch_8/mutation_staging_and_commit-2         	       1	  86693250 ns/op	 3503648 B/op	   38822 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_1/mutation_staging_and_commit-2         	       1	   8703791 ns/op	  141152 B/op	    1359 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_1/mutation_staging_and_commit-2         	       1	   8469375 ns/op	  142088 B/op	    1358 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_1/mutation_staging_and_commit-2         	       1	   8109709 ns/op	  142248 B/op	    1356 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_1/mutation_staging_and_commit-2         	       1	   9608541 ns/op	  142856 B/op	    1356 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_1/mutation_staging_and_commit-2         	       1	   7226334 ns/op	  143592 B/op	    1356 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_8/mutation_staging_and_commit-2         	       1	  23002459 ns/op	  461312 B/op	    4970 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_8/mutation_staging_and_commit-2         	       1	  10408708 ns/op	  462344 B/op	    4967 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_8/mutation_staging_and_commit-2         	       1	  16888875 ns/op	  461928 B/op	    4965 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_8/mutation_staging_and_commit-2         	       1	   8817209 ns/op	  462536 B/op	    4965 allocs/op
+BenchmarkAppMetadataPruneDeleteDisk/slots_256/gap_8/batch_8/mutation_staging_and_commit-2         	       1	   9258792 ns/op	  463272 B/op	    4965 allocs/op
+PASS
