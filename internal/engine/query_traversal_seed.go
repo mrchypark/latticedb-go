@@ -74,7 +74,7 @@ func (plan *queryPlan) directedTraversalIDs(tx *Tx, row queryRow, pattern edgePa
 	if pattern.EdgeType == "" {
 		err = tx.graph.VisitOutgoing(queryScanContext(budget), id, visit)
 	} else {
-		err = tx.graph.VisitOutgoingType(queryTypedScanContext(budget), id, pattern.EdgeType, visit)
+		err = tx.graph.VisitOutgoingTypeHash(queryTypedScanContext(budget), id, pattern.EdgeType, pattern.typedPostingHash(), visit)
 	}
 	if err != nil {
 		return nil, true, err

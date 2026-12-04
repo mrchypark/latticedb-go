@@ -166,23 +166,23 @@ func (pattern edgePattern) applyVariable(tx *Tx, row queryRow, params map[string
 				return nil
 			}
 			if reverse {
-				if err := variablePathEdges(tx, state.node, false, pattern.EdgeType, false, push, budget); err != nil {
+				if err := variablePathEdges(tx, state.node, false, pattern.EdgeType, pattern.typedPostingHash(), false, push, budget); err != nil {
 					budget.releaseTemporary(state.bytes)
 					return err
 				}
 			} else {
-				if err := variablePathEdges(tx, state.node, true, pattern.EdgeType, false, push, budget); err != nil {
+				if err := variablePathEdges(tx, state.node, true, pattern.EdgeType, pattern.typedPostingHash(), false, push, budget); err != nil {
 					budget.releaseTemporary(state.bytes)
 					return err
 				}
 			}
 			if pattern.Undirected {
 				if reverse {
-					if err := variablePathEdges(tx, state.node, true, pattern.EdgeType, true, push, budget); err != nil {
+					if err := variablePathEdges(tx, state.node, true, pattern.EdgeType, pattern.typedPostingHash(), true, push, budget); err != nil {
 						budget.releaseTemporary(state.bytes)
 						return err
 					}
-				} else if err := variablePathEdges(tx, state.node, false, pattern.EdgeType, true, push, budget); err != nil {
+				} else if err := variablePathEdges(tx, state.node, false, pattern.EdgeType, pattern.typedPostingHash(), true, push, budget); err != nil {
 					budget.releaseTemporary(state.bytes)
 					return err
 				}
@@ -306,7 +306,7 @@ func (pattern edgePattern) variableEdgeBinding(tx *Tx, row queryRow, budget *que
 	return ids, bytes, true, nil
 }
 
-func variablePathEdges(tx *Tx, node *store.NodeRecord, outgoing bool, edgeType string, skipSelf bool, visit func(uint64, *store.NodeRecord) error, budget *queryBudget) error {
+func variablePathEdges(tx *Tx, node *store.NodeRecord, outgoing bool, edgeType string, edgeTypeHash uint32, skipSelf bool, visit func(uint64, *store.NodeRecord) error, budget *queryBudget) error {
 	visitEdge := func(edgeID uint64) error {
 		scope := budget.sourceScope()
 		defer scope.close()
@@ -346,12 +346,12 @@ func variablePathEdges(tx *Tx, node *store.NodeRecord, outgoing bool, edgeType s
 	}
 	if outgoing {
 		if edgeType != "" {
-			return tx.graph.VisitOutgoingType(queryTypedScanContext(budget), node.ID, edgeType, visitEdge)
+			return tx.graph.VisitOutgoingTypeHash(queryTypedScanContext(budget), node.ID, edgeType, edgeTypeHash, visitEdge)
 		}
 		return tx.graph.VisitOutgoing(budget.ctx, node.ID, visitEdge)
 	}
 	if edgeType != "" {
-		return tx.graph.VisitIncomingType(queryTypedScanContext(budget), node.ID, edgeType, visitEdge)
+		return tx.graph.VisitIncomingTypeHash(queryTypedScanContext(budget), node.ID, edgeType, edgeTypeHash, visitEdge)
 	}
 	return tx.graph.VisitIncoming(budget.ctx, node.ID, visitEdge)
 }

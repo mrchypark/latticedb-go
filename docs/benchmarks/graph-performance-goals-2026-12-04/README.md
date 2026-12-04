@@ -20,14 +20,15 @@ The candidate now:
 - stores CRC-protected edge-type tags in adjacency postings so typed traversals
   reject non-matching edge records before decoding their payloads, and checks
   the exact edge-type index before a mismatched tag can suppress a record. The
-  relation-type checksum is computed from the string without allocating a byte
-  slice;
+  parser computes the allocation-free relation-type checksum once for each
+  immutable relationship pattern;
 - removes the redundant `edge-order` index. Canonical ordering uses a
-  bounded compact-key sorter, reloads one full edge at a time for output, and
-  compares the primary-record scan with the pinned edge count before publishing
-  any destination. Catalog records use a new marker so older binaries reject a
-  file they cannot export completely, while this version still reads legacy
-  catalogs;
+  bounded compact-key sorter, reloads one full edge at a time for output, sizes
+  each sort batch to a `4 MiB` aggregate key ceiling using the largest observed
+  type width, and compares the primary-record scan with the pinned edge count
+  before publishing any destination. Catalog records use a new marker so older
+  binaries reject a file they cannot export completely, while this version still
+  reads legacy catalogs;
 - skips an index-maintenance write transaction when a writable page database is
   already current, its manual/declared FTS indexes are ready, and no stale
   configured-property index remains; all open-time probes share the same budget;
@@ -230,9 +231,11 @@ logical tree further in both versions.
   use the same documented source/target/type/id edge order. The sorting heap
   retains compact keys rather than decoded property payloads; the regression
   fixture's first-edge retained heap increase was 1,178,464 bytes for 96 edges
-  carrying 256 KiB properties each.
+  carrying 256 KiB properties each. A second fixture with 512 distinct
+  30,000-byte type names retained 4,480,432 bytes at the first edge.
 - The allocation regression checks a 30,000-byte relation type. The new string
-  checksum has zero allocations.
+  checksum has zero allocations, and parsed patterns cache it for every endpoint
+  expansion.
 - Typed fixed-hop and variable-length traversal charge every inspected posting
   to `MaxWork` in page, overlay, and resident storage.
 - A writable reopen rebuilds every missing manual or declared FTS index before

@@ -31,6 +31,10 @@ func pageStringCRC32(value string) uint32 {
 	return ^checksum
 }
 
+// PagePostingTypeHash returns the CRC stored in adjacency type tags. It does
+// not allocate, so compiled query patterns can compute it once.
+func PagePostingTypeHash(value string) uint32 { return pageStringCRC32(value) }
+
 func pagePostingTypeValue(kind string, value *[pagePostingTypeTagBytes]byte) {
 	hash := pageStringCRC32(kind)
 	binary.BigEndian.PutUint32(value[:4], hash)
@@ -175,14 +179,19 @@ func (graph *PageGraph) VisitIncoming(ctx context.Context, id uint64, visit func
 	return graph.visitIDs(ctx, pageIncoming, pageID(id), visit)
 }
 func (graph *PageGraph) VisitOutgoingType(ctx context.Context, id uint64, kind string, visit func(uint64) error) error {
-	return graph.visitTypedIDs(ctx, pageOutgoing, id, kind, visit)
+	return graph.VisitOutgoingTypeHash(ctx, id, kind, pageStringCRC32(kind), visit)
 }
 func (graph *PageGraph) VisitIncomingType(ctx context.Context, id uint64, kind string, visit func(uint64) error) error {
-	return graph.visitTypedIDs(ctx, pageIncoming, id, kind, visit)
+	return graph.VisitIncomingTypeHash(ctx, id, kind, pageStringCRC32(kind), visit)
 }
-func (graph *PageGraph) visitTypedIDs(ctx context.Context, bucket string, id uint64, kind string, visit func(uint64) error) error {
+func (graph *PageGraph) VisitOutgoingTypeHash(ctx context.Context, id uint64, kind string, kindHash uint32, visit func(uint64) error) error {
+	return graph.visitTypedIDs(ctx, pageOutgoing, id, kind, kindHash, visit)
+}
+func (graph *PageGraph) VisitIncomingTypeHash(ctx context.Context, id uint64, kind string, kindHash uint32, visit func(uint64) error) error {
+	return graph.visitTypedIDs(ctx, pageIncoming, id, kind, kindHash, visit)
+}
+func (graph *PageGraph) visitTypedIDs(ctx context.Context, bucket string, id uint64, kind string, kindHash uint32, visit func(uint64) error) error {
 	prefix := pageID(id)
-	kindHash := pageStringCRC32(kind)
 	budget := pageReadBudgetFromContext(ctx)
 	var typeKeyScratch []byte
 	var scratchBytes uint64

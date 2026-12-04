@@ -10,7 +10,11 @@ import (
 	"github.com/mrchypark/latticedb-go/internal/store"
 )
 
-const orderedEdgeBatchSize = 16384
+const (
+	orderedEdgeBatchSize     = 16384
+	orderedEdgeSortByteLimit = 4 << 20
+	canonicalEdgeKeyOverhead = 48
+)
 
 type canonicalEdgeKey struct {
 	sourceID uint64
@@ -73,10 +77,8 @@ func forEachCanonicalEdge(ctx context.Context, graph *store.GraphState, visit fu
 	// Use one comparator for resident and page-backed graphs. The edge-type
 	// index is useful for filtering, but its length-prefixed keys do not express
 	// the documented source/target/type export order across different types.
-	selected := make(orderedEdgeMaxHeap, 0, orderedEdgeBatchSize)
-	var last canonicalEdgeKey
-	haveLast := false
-	var expectedEdges uint64
+	var expectedEdges, visited uint64
+	var maxTypeBytes int
 	if graph.PageBase != nil {
 		var err error
 		expectedEdges, err = graph.EdgeCountContext(ctx)
@@ -84,24 +86,44 @@ func forEachCanonicalEdge(ctx context.Context, graph *store.GraphState, visit fu
 			return err
 		}
 	}
+	if err := graph.VisitEdges(ctx, func(edge *store.EdgeRecord) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if visited == ^uint64(0) {
+			return errors.New("canonical edge count overflow")
+		}
+		visited++
+		maxTypeBytes = max(maxTypeBytes, len(edge.Type))
+		return nil
+	}); err != nil {
+		return err
+	}
+	if graph.PageBase != nil && visited != expectedEdges {
+		return fmt.Errorf("page edge catalog disagrees with scan: visited %d, expected %d", visited, expectedEdges)
+	}
+	batchSize := orderedEdgeBatchSize
+	if maxTypeBytes >= orderedEdgeSortByteLimit-canonicalEdgeKeyOverhead {
+		batchSize = 1
+	} else if retained := canonicalEdgeKeyOverhead + maxTypeBytes; retained > 0 {
+		batchSize = min(batchSize, orderedEdgeSortByteLimit/retained)
+	}
+	selected := make(orderedEdgeMaxHeap, 0, batchSize)
+	var last canonicalEdgeKey
+	haveLast := false
 	for {
 		selected = selected[:0]
-		var visited uint64
 		err := graph.VisitEdges(ctx, func(edge *store.EdgeRecord) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if visited == ^uint64(0) {
-				return errors.New("canonical edge count overflow")
-			}
-			visited++
 			key := canonicalEdgeKeyOf(edge)
 			if haveLast && compareCanonicalEdgeKeys(key, last) <= 0 {
 				return nil
 			}
-			if len(selected) < orderedEdgeBatchSize {
+			if len(selected) < batchSize {
 				selected = append(selected, key)
-				if len(selected) == orderedEdgeBatchSize {
+				if len(selected) == batchSize {
 					heap.Init(&selected)
 				}
 				return nil
@@ -114,9 +136,6 @@ func forEachCanonicalEdge(ctx context.Context, graph *store.GraphState, visit fu
 		})
 		if err != nil {
 			return err
-		}
-		if graph.PageBase != nil && !haveLast && visited != expectedEdges {
-			return fmt.Errorf("page edge catalog disagrees with scan: visited %d, expected %d", visited, expectedEdges)
 		}
 		if len(selected) == 0 {
 			return nil

@@ -267,3 +267,59 @@ func TestPageBackedDumpBoundsSortingMemory(t *testing.T) {
 		t.Fatalf("canonical sort retained %d bytes before emitting the first edge", writer.delta)
 	}
 }
+
+func TestPageBackedDumpBoundsDistinctTypeBatchMemory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "long-types.pages")
+	db, err := pagestore.Open(path, pagestore.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write, err := db.Begin(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := &store.PageGraph{Tx: write}
+	for _, id := range []uint64{1, 2} {
+		if err := page.PutNode(&store.NodeRecord{ID: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for id := uint64(10); id < 522; id++ {
+		prefix := strconv.FormatUint(id, 10)
+		edge := &store.EdgeRecord{
+			ID:       id,
+			SourceID: 1,
+			TargetID: 2,
+			Type:     prefix + strings.Repeat("x", 30_000-len(prefix)),
+		}
+		if err := page.PutEdge(edge); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := write.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	read, err := db.Begin(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = read.Rollback()
+		_ = db.Close()
+	})
+	graph := store.NewGraphState()
+	graph.PageBase = &store.PageGraph{Tx: read}
+	writer := &firstEdgeMemoryWriter{}
+	runtime.GC()
+	runtime.ReadMemStats(&writer.baseline)
+	if err := DumpGraphContextTo(context.Background(), graph, writer); err != nil {
+		t.Fatal(err)
+	}
+	if !writer.measured {
+		t.Fatal("did not observe the first exported edge")
+	}
+	t.Logf("first-edge retained heap increase: %d bytes", writer.delta)
+	if writer.delta >= 8<<20 {
+		t.Fatalf("long-type canonical sort retained %d bytes before emitting the first edge", writer.delta)
+	}
+}

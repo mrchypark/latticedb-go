@@ -491,6 +491,10 @@ func chargeTypedAdjacency(ctx context.Context) error {
 }
 
 func (graph *GraphState) VisitOutgoingType(ctx context.Context, nodeID uint64, kind string, visit func(uint64) error) error {
+	return graph.VisitOutgoingTypeHash(ctx, nodeID, kind, PagePostingTypeHash(kind), visit)
+}
+
+func (graph *GraphState) VisitOutgoingTypeHash(ctx context.Context, nodeID uint64, kind string, kindHash uint32, visit func(uint64) error) error {
 	if graph.PageBase == nil {
 		list := graph.Outgoing.Get(nodeID)
 		for chunk := range list.Chunks() {
@@ -519,7 +523,7 @@ func (graph *GraphState) VisitOutgoingType(ctx context.Context, nodeID uint64, k
 		return nil
 	}
 	if graph.Edges.Len() == 0 && graph.DeletedEdges.Len() == 0 {
-		return graph.PageBase.VisitOutgoingType(ctx, nodeID, kind, visit)
+		return graph.PageBase.VisitOutgoingTypeHash(ctx, nodeID, kind, kindHash, visit)
 	}
 	var selected PagedMap[uint64]
 	for id, record := range graph.Edges.All() {
@@ -531,7 +535,7 @@ func (graph *GraphState) VisitOutgoingType(ctx context.Context, nodeID uint64, k
 		}
 	}
 	base := func(fn func(uint64, uint64) error) error {
-		return graph.PageBase.VisitOutgoingType(ctx, nodeID, kind, func(id uint64) error {
+		return graph.PageBase.VisitOutgoingTypeHash(ctx, nodeID, kind, kindHash, func(id uint64) error {
 			if record := graph.Edges.Get(id); record != nil && (record.SourceID != nodeID || record.Type != kind) {
 				return nil
 			}
@@ -658,6 +662,10 @@ func (graph *GraphState) VisitIncoming(ctx context.Context, nodeID uint64, visit
 }
 
 func (graph *GraphState) VisitIncomingType(ctx context.Context, nodeID uint64, kind string, visit func(uint64) error) error {
+	return graph.VisitIncomingTypeHash(ctx, nodeID, kind, PagePostingTypeHash(kind), visit)
+}
+
+func (graph *GraphState) VisitIncomingTypeHash(ctx context.Context, nodeID uint64, kind string, kindHash uint32, visit func(uint64) error) error {
 	if graph.PageBase == nil {
 		list := graph.Incoming.Get(nodeID)
 		for chunk := range list.Chunks() {
@@ -686,7 +694,7 @@ func (graph *GraphState) VisitIncomingType(ctx context.Context, nodeID uint64, k
 		return nil
 	}
 	if graph.Edges.Len() == 0 && graph.DeletedEdges.Len() == 0 {
-		return graph.PageBase.VisitIncomingType(ctx, nodeID, kind, visit)
+		return graph.PageBase.VisitIncomingTypeHash(ctx, nodeID, kind, kindHash, visit)
 	}
 	var selected PagedMap[uint64]
 	for id, record := range graph.Edges.All() {
@@ -698,7 +706,7 @@ func (graph *GraphState) VisitIncomingType(ctx context.Context, nodeID uint64, k
 		}
 	}
 	base := func(fn func(uint64, uint64) error) error {
-		return graph.PageBase.VisitIncomingType(ctx, nodeID, kind, func(id uint64) error {
+		return graph.PageBase.VisitIncomingTypeHash(ctx, nodeID, kind, kindHash, func(id uint64) error {
 			if record := graph.Edges.Get(id); record != nil && (record.TargetID != nodeID || record.Type != kind) {
 				return nil
 			}

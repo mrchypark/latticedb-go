@@ -212,6 +212,8 @@ type edgePattern struct {
 	Left           nodePattern
 	EdgeVar        string
 	EdgeType       string
+	edgeTypeHash   uint32
+	edgeTypeHashed bool
 	Properties     map[string]any
 	PropertyExprs  map[string]valueExpr
 	Right          nodePattern
@@ -219,6 +221,13 @@ type edgePattern struct {
 	VariableLength bool
 	MinHops        int
 	MaxHops        int // -1 uses the number of live edges as the relationship-simple bound.
+}
+
+func (pattern edgePattern) typedPostingHash() uint32 {
+	if pattern.edgeTypeHashed {
+		return pattern.edgeTypeHash
+	}
+	return store.PagePostingTypeHash(pattern.EdgeType)
 }
 
 type whereClause struct {
@@ -3600,14 +3609,14 @@ func (pattern edgePattern) applyAdjacentPaged(tx *Tx, row queryRow, nodeID uint6
 	}
 	if outgoing {
 		if pattern.EdgeType != "" {
-			err := tx.graph.VisitOutgoingType(queryTypedScanContext(budget), nodeID, pattern.EdgeType, visit)
+			err := tx.graph.VisitOutgoingTypeHash(queryTypedScanContext(budget), nodeID, pattern.EdgeType, pattern.typedPostingHash(), visit)
 			return rows, err
 		}
 		err := tx.graph.VisitOutgoing(budget.ctx, nodeID, visit)
 		return rows, err
 	}
 	if pattern.EdgeType != "" {
-		err := tx.graph.VisitIncomingType(queryTypedScanContext(budget), nodeID, pattern.EdgeType, visit)
+		err := tx.graph.VisitIncomingTypeHash(queryTypedScanContext(budget), nodeID, pattern.EdgeType, pattern.typedPostingHash(), visit)
 		return rows, err
 	}
 	err := tx.graph.VisitIncoming(budget.ctx, nodeID, visit)

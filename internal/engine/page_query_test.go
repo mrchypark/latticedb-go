@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/mrchypark/latticedb-go/internal/store"
@@ -147,6 +148,24 @@ func TestTypedTraversalChargesEveryFilteredPosting(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestParsedTypedPatternCachesPostingHash(t *testing.T) {
+	kind := strings.Repeat("TYPE", 7_500)
+	plan, err := parseQuery(`MATCH (a)-[:` + kind + `]->(b) RETURN id(b)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.matchPatterns) != 1 {
+		t.Fatalf("patterns = %d, want 1", len(plan.matchPatterns))
+	}
+	pattern, ok := plan.matchPatterns[0].(edgePattern)
+	if !ok || pattern.EdgeType != kind {
+		t.Fatalf("pattern = %#v", plan.matchPatterns[0])
+	}
+	if !pattern.edgeTypeHashed || pattern.edgeTypeHash != store.PagePostingTypeHash(kind) {
+		t.Fatal("parsed pattern did not retain its posting hash")
 	}
 }
 

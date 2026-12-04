@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/mrchypark/latticedb-go/internal/store"
 )
 
 func parseQuery(query string) (*queryPlan, error) {
@@ -833,6 +835,8 @@ func parseEdgeBody(text string) (edgePattern, error) {
 		if err != nil {
 			return edgePattern{}, errors.New("edge type must be non-empty after colon")
 		}
+		pattern.edgeTypeHash = store.PagePostingTypeHash(pattern.EdgeType)
+		pattern.edgeTypeHashed = true
 	} else {
 		varText := strings.TrimSpace(prefix)
 		if varText != "" {
