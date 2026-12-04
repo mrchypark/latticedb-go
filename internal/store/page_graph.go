@@ -23,8 +23,16 @@ const (
 
 const pagePostingTypeTagBytes = 8
 
+func pageStringCRC32(value string) uint32 {
+	checksum := ^uint32(0)
+	for index := 0; index < len(value); index++ {
+		checksum = crc32.IEEETable[byte(checksum)^value[index]] ^ checksum>>8
+	}
+	return ^checksum
+}
+
 func pagePostingTypeValue(kind string, value *[pagePostingTypeTagBytes]byte) {
-	hash := crc32.ChecksumIEEE([]byte(kind))
+	hash := pageStringCRC32(kind)
 	binary.BigEndian.PutUint32(value[:4], hash)
 	binary.BigEndian.PutUint32(value[4:], crc32.ChecksumIEEE(value[:4]))
 }
@@ -174,7 +182,7 @@ func (graph *PageGraph) VisitIncomingType(ctx context.Context, id uint64, kind s
 }
 func (graph *PageGraph) visitTypedIDs(ctx context.Context, bucket string, id uint64, kind string, visit func(uint64) error) error {
 	prefix := pageID(id)
-	kindHash := crc32.ChecksumIEEE([]byte(kind))
+	kindHash := pageStringCRC32(kind)
 	budget := pageReadBudgetFromContext(ctx)
 	var typeKeyScratch []byte
 	var scratchBytes uint64

@@ -19,11 +19,15 @@ The candidate now:
   key buffers;
 - stores CRC-protected edge-type tags in adjacency postings so typed traversals
   reject non-matching edge records before decoding their payloads, and checks
-  the exact edge-type index before a mismatched tag can suppress a record;
-- removes the redundant `edge-order` index and traverses the existing
-  edge-type/ID index for deterministic exports; catalog records use a new
-  marker so older binaries reject a file they cannot export completely, while
-  this version still reads legacy catalogs;
+  the exact edge-type index before a mismatched tag can suppress a record. The
+  relation-type checksum is computed from the string without allocating a byte
+  slice;
+- removes the redundant `edge-order` index. Canonical ordering uses a
+  bounded compact-key sorter, reloads one full edge at a time for output, and
+  compares the primary-record scan with the pinned edge count before publishing
+  any destination. Catalog records use a new marker so older binaries reject a
+  file they cannot export completely, while this version still reads legacy
+  catalogs;
 - skips an index-maintenance write transaction when a writable page database is
   already current, its manual/declared FTS indexes are ready, and no stale
   configured-property index remains; all open-time probes share the same budget;
@@ -220,9 +224,15 @@ logical tree further in both versions.
 - Corrupt adjacency type tags are rejected. Legacy empty postings remain
   readable. A valid tag copied from another posting cannot suppress a matching
   edge. Typed results survive reopen and edge-type mutation.
-- Canonical export rejects malformed index keys and a posting count that differs
-  from the edge count. Page-backed and resident graphs use the same documented
-  source/target/type/id edge order.
+- Canonical export rejects a missing primary edge record, malformed index keys,
+  and a posting count that differs from the edge count. A rejected page-backed
+  dump does not replace an existing destination. Page-backed and resident graphs
+  use the same documented source/target/type/id edge order. The sorting heap
+  retains compact keys rather than decoded property payloads; the regression
+  fixture's first-edge retained heap increase was 1,178,464 bytes for 96 edges
+  carrying 256 KiB properties each.
+- The allocation regression checks a 30,000-byte relation type. The new string
+  checksum has zero allocations.
 - Typed fixed-hop and variable-length traversal charge every inspected posting
   to `MaxWork` in page, overlay, and resident storage.
 - A writable reopen rebuilds every missing manual or declared FTS index before
@@ -238,7 +248,7 @@ Final commands:
 ```sh
 go test -count=1 ./...
 go vet ./...
-go test -race -count=1 ./internal/pagestore ./internal/store
+go test -race -count=1 ./internal/pagestore ./internal/store ./internal/exporter
 go test -race -count=1 ./internal/engine -run \
   'Test(PageSnapshotGrowthBackpressureReleasesWriter|PageCommit|FTSNamespaceInvalidationUsesOpenBudget|StaleFTSCleanupAndPreparationShareOpenBudget|PageGraph|.*Crash.*|.*Recovery.*)'
 GOOS=js GOARCH=wasm go test -c -o /tmp/latticedb-js.test

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/mrchypark/latticedb-go/internal/pagestore"
+	"hash/crc32"
 	"io"
 	"path/filepath"
 	"reflect"
@@ -399,6 +400,17 @@ func TestPageGraphTypedPostingScanChargesFilteredEntries(t *testing.T) {
 	})
 	if !errors.Is(err, errRecordReadTestBudget) || bytesBudget.bytes != 0 {
 		t.Fatalf("typed key admission err=%v retained=%d", err, bytesBudget.bytes)
+	}
+}
+
+func TestPagePostingTypeHashDoesNotAllocate(t *testing.T) {
+	kind := strings.Repeat("x", 30_000)
+	want := crc32.ChecksumIEEE([]byte(kind))
+	if got := pageStringCRC32(kind); got != want {
+		t.Fatalf("checksum = %08x, want %08x", got, want)
+	}
+	if allocations := testing.AllocsPerRun(10, func() { _ = pageStringCRC32(kind) }); allocations != 0 {
+		t.Fatalf("type checksum allocations = %v, want 0", allocations)
 	}
 }
 
