@@ -248,7 +248,7 @@ func preparePageFTSIndexes(ctx context.Context, page *store.PageGraph, graph *st
 		ctx = store.WithFTSMaintenanceBudget(ctx, budget)
 	}
 	for _, index := range []string{store.PageFTSManualStandard, store.PageFTSManualPorter} {
-		ready, err := page.FTSIndexReady(index)
+		ready, err := page.FTSIndexReadyContext(ctx, index)
 		if err != nil {
 			return err
 		}
@@ -260,7 +260,7 @@ func preparePageFTSIndexes(ctx context.Context, page *store.PageGraph, graph *st
 	}
 	for property := range graph.FTSProperties {
 		index := configuredPropertyFTSPageIndexName(property)
-		ready, err := page.FTSIndexReady(index)
+		ready, err := page.FTSIndexReadyContext(ctx, index)
 		if err != nil {
 			return err
 		}
@@ -283,7 +283,7 @@ func preparePageFTSIndexes(ctx context.Context, page *store.PageGraph, graph *st
 	}
 	for _, def := range defs {
 		index := declaredFTSPageIndexName(def.Name)
-		ready, err := page.FTSIndexReady(index)
+		ready, err := page.FTSIndexReadyContext(ctx, index)
 		if err != nil {
 			return err
 		}
@@ -294,6 +294,32 @@ func preparePageFTSIndexes(ctx context.Context, page *store.PageGraph, graph *st
 		}
 	}
 	return nil
+}
+
+func pageFTSIndexesReady(ctx context.Context, page *store.PageGraph, graph *store.GraphState) (bool, error) {
+	for _, index := range []string{store.PageFTSManualStandard, store.PageFTSManualPorter} {
+		ready, err := page.FTSIndexReadyContext(ctx, index)
+		if err != nil || !ready {
+			return false, err
+		}
+	}
+	for property := range graph.FTSProperties {
+		ready, err := page.FTSIndexReadyContext(ctx, configuredPropertyFTSPageIndexName(property))
+		if err != nil || !ready {
+			return false, err
+		}
+	}
+	defs, err := ftsIndexDefinitions(graph)
+	if err != nil {
+		return false, err
+	}
+	for _, def := range defs {
+		ready, err := page.FTSIndexReadyContext(ctx, declaredFTSPageIndexName(def.Name))
+		if err != nil || !ready {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 func applyPageFTSIndexDelta(ctx context.Context, page *store.PageGraph, before, after *store.GraphState, delta store.GraphDelta, maxWork, maxBytes uint64) error {

@@ -505,12 +505,14 @@ func TestPageFTSDeleteBudgetRejectsAndRollsBackLargePostingSet(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	low := OpenOptions{PageStorage: true, DerivedIndexBuildMaxWork: 4, DerivedIndexBuildMaxLogicalBytes: 256}
-	db, err = Open(path, low)
+	high.Create = false
+	db, err = Open(path, high)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	db.derivedIndexBuildMaxWork = 4
+	db.derivedIndexBuildMaxLogicalBytes = 256
 	before := db.commitID
 	record, readErr := db.graph.ReadFTS(id)
 	if readErr != nil || record == nil || len(record.Tokens) == 0 {
@@ -560,12 +562,14 @@ func TestNamedPageFTSDeleteBudgetRejectsLargePostingSet(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	low := OpenOptions{PageStorage: true, DerivedIndexBuildMaxWork: 4, DerivedIndexBuildMaxLogicalBytes: 256}
-	db, err = Open(path, low)
+	high.Create = false
+	db, err = Open(path, high)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	db.derivedIndexBuildMaxWork = 4
+	db.derivedIndexBuildMaxLogicalBytes = 256
 	before := db.commitID
 	if err := db.Update(func(tx *Tx) error { return tx.DeleteNode(id) }); !errors.Is(err, ErrResourceLimit) {
 		t.Fatalf("named delete under four-unit budget error=%v", err)
@@ -576,6 +580,63 @@ func TestNamedPageFTSDeleteBudgetRejectsLargePostingSet(t *testing.T) {
 	hits, err := db.FTSSearchIndex("named", words[0], FTSSearchOptions{})
 	if err != nil || len(hits) != 1 || hits[0].EntityID != id {
 		t.Fatalf("named posting after rollback=%v err=%v", hits, err)
+	}
+}
+
+func TestWritableOpenRebuildsMissingManualAndDeclaredFTSIndexes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing-fts-markers")
+	opts := OpenOptions{Create: true, PageStorage: true, DerivedIndexBuildMaxWork: 1 << 20, DerivedIndexBuildMaxLogicalBytes: 8 << 20}
+	db, err := Open(path, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Update(func(tx *Tx) error {
+		n, err := tx.CreateNode(CreateNodeOptions{Labels: []string{"Item"}, Properties: map[string]any{"body": "alpha beta"}})
+		if err != nil {
+			return err
+		}
+		return tx.FTSIndex(n.ID, "manualterm")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CreateFTSIndex(FTSIndexDefinition{Name: "docs", Kind: FTSIndexNode, Scope: "Item", Property: "body"}); err != nil {
+		t.Fatal(err)
+	}
+	pagePath := db.files.State
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	pages, err := pagestore.Open(pagePath, pagestore.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write, err := pages.Begin(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := &store.PageGraph{Tx: write}
+	for _, index := range []string{store.PageFTSManualStandard, declaredFTSPageIndexName("docs")} {
+		if err := page.DropFTSIndex(context.Background(), index); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := write.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := pages.Close(); err != nil {
+		t.Fatal(err)
+	}
+	opts.Create = false
+	db, err = Open(path, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if hits, err := db.FTSSearch("manualterm", FTSSearchOptions{}); err != nil || len(hits) != 1 {
+		t.Fatalf("manual index after reopen: hits=%v err=%v", hits, err)
+	}
+	if hits, err := db.FTSSearchIndex("docs", "alpha", FTSSearchOptions{}); err != nil || len(hits) != 1 {
+		t.Fatalf("declared index after reopen: hits=%v err=%v", hits, err)
 	}
 }
 

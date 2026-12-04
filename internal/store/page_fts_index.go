@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
+	"io"
 	"slices"
 	"strings"
 
@@ -120,6 +121,13 @@ func pageFTSDocumentKey(index string, id uint64) []byte {
 }
 
 func (page *PageGraph) FTSIndexReady(index string) (bool, error) {
+	return page.FTSIndexReadyContext(context.Background(), index)
+}
+
+func (page *PageGraph) FTSIndexReadyContext(ctx context.Context, index string) (bool, error) {
+	if err := chargeFTSReadKey(ctx, index, 0); err != nil {
+		return false, err
+	}
 	data, err := page.Tx.Get(pageFTSReady, pageFTSIndexPrefix(index))
 	if err != nil {
 		return false, err
@@ -198,7 +206,14 @@ func (page *PageGraph) FTSIndexNamespacePresent(ctx context.Context, prefix stri
 		ctx = context.Background()
 	}
 	present := false
-	err := page.Tx.Scan(ctx, pageFTSReady, nil, nil, func(key, _ []byte) error {
+	budget := FTSMaintenanceBudgetFromContext(ctx)
+	admit := func(size uint64) error {
+		if budget == nil {
+			return nil
+		}
+		return budget.ChargePageFTS(1, saturatingFTSBytes(size, 3))
+	}
+	err := page.Tx.ScanKeysWithCharge(ctx, pageFTSReady, nil, nil, 65537, admit, func(key []byte) error {
 		if len(key) < 2 {
 			return errors.New("invalid FTS index readiness key")
 		}
@@ -208,6 +223,7 @@ func (page *PageGraph) FTSIndexNamespacePresent(ctx context.Context, prefix stri
 		}
 		if strings.HasPrefix(string(key[2:]), prefix) {
 			present = true
+			return io.EOF
 		}
 		return nil
 	})

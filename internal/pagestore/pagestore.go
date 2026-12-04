@@ -46,7 +46,7 @@ func Open(path string, opts Options) (*DB, error) {
 		limit = defaultSnapshotWriteLimit
 	}
 	initialMmap := mappedHeadroom(path, opts.ReadOnly)
-	bdb, err := bolt.Open(path, 0o600, &bolt.Options{ReadOnly: opts.ReadOnly, Timeout: 100 * time.Millisecond, InitialMmapSize: int(initialMmap), PageSize: opts.PageSize, NoSync: true, NoGrowSync: true})
+	bdb, mapped, err := openBoltWithMmapFallback(path, opts, initialMmap, bolt.Open)
 	if err != nil {
 		return nil, fmt.Errorf("pagestore: open %q: %w", path, err)
 	}
@@ -59,10 +59,26 @@ func Open(path string, opts Options) (*DB, error) {
 		_ = bdb.Close()
 		return nil, fmt.Errorf("pagestore: inspect mmap capacity: %w", err)
 	}
-	if mapSize < initialMmap {
-		mapSize = initialMmap
+	if mapSize < mapped {
+		mapSize = mapped
 	}
 	return &DB{db: bdb, path: path, readOnly: opts.ReadOnly, limit: limit, mapSize: mapSize, cache: recordCache{limit: opts.CacheBytes}}, nil
+}
+
+type boltOpenFunc func(string, os.FileMode, *bolt.Options) (*bolt.DB, error)
+
+// Extra virtual mapping space is an optimization. Fall back to bbolt's base
+// mapping policy when an address-space limit rejects the speculative reserve.
+func openBoltWithMmapFallback(path string, opts Options, requested int64, open boltOpenFunc) (*bolt.DB, int64, error) {
+	bdb, err := open(path, 0o600, &bolt.Options{ReadOnly: opts.ReadOnly, Timeout: 100 * time.Millisecond, InitialMmapSize: int(requested), PageSize: opts.PageSize})
+	if err == nil || requested <= initialMmapSize {
+		return bdb, requested, err
+	}
+	bdb, baseErr := open(path, 0o600, &bolt.Options{ReadOnly: opts.ReadOnly, Timeout: 100 * time.Millisecond, InitialMmapSize: int(initialMmapSize), PageSize: opts.PageSize})
+	if baseErr != nil {
+		return nil, initialMmapSize, err
+	}
+	return bdb, initialMmapSize, nil
 }
 
 // mappedHeadroom keeps one additional mapping step available on 64-bit Unix.
@@ -534,13 +550,6 @@ func (tx *Tx) Commit() error {
 	if err := tx.tx.Commit(); err != nil {
 		tx.finishLocked()
 		return fmt.Errorf("pagestore: commit: %w", err)
-	}
-	// bbolt writes data pages and then the meta page with the new root. One
-	// final flush therefore covers both while preserving crash atomicity and
-	// avoids bbolt's two intermediate syncs.
-	if err := tx.db.db.Sync(); err != nil {
-		tx.finishLocked()
-		return fmt.Errorf("pagestore: commit sync: %w", err)
 	}
 	// Recover the now-current high-water mark through the public transaction API.
 	// bbolt may have remapped during the commit; keep the larger known capacity.

@@ -95,6 +95,48 @@ func TestGraphConstraintPageCatalogFormat(t *testing.T) {
 	}
 }
 
+func TestPageCatalogUsesBreakingMarkerAndReadsLegacyRecord(t *testing.T) {
+	db, err := pagestore.Open(filepath.Join(t.TempDir(), "catalog-version"), pagestore.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	write, err := db.Begin(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := &PageGraph{Tx: write}
+	if err := page.PutCatalog(PageCatalog{DatabaseID: "0123456789abcdef0123456789abcdef", NextNodeID: 1, NextEdgeID: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := write.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	write, err = db.Begin(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := write.Get(pageCatalogBucket, []byte("state"))
+	if err != nil || len(data) < 2 || data[1] != pageCatalogRecord {
+		t.Fatalf("catalog marker=%v err=%v", data, err)
+	}
+	data[1] = legacyPageCatalogRecord
+	if err := write.Put(pageCatalogBucket, []byte("state"), data); err != nil {
+		t.Fatal(err)
+	}
+	if err := write.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	read, err := db.Begin(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer read.Rollback()
+	if _, err := (&PageGraph{Tx: read}).Catalog(); err != nil {
+		t.Fatalf("legacy catalog is unreadable: %v", err)
+	}
+}
+
 func TestGraphConstraintPageCatalogRejectsTruncatedRecord(t *testing.T) {
 	db, err := pagestore.Open(filepath.Join(t.TempDir(), "pages"), pagestore.Options{})
 	if err != nil {

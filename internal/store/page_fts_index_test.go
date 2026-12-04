@@ -10,6 +10,38 @@ import (
 	"github.com/mrchypark/latticedb-go/internal/pagestore"
 )
 
+func TestFTSIndexNamespaceProbeChargesScanBudget(t *testing.T) {
+	db, err := pagestore.Open(filepath.Join(t.TempDir(), "fts-probe-budget"), pagestore.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	write, err := db.Begin(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := &PageGraph{Tx: write}
+	for _, index := range []string{"other-a", "other-b", "other-c"} {
+		if err := page.SetFTSIndexReady(index, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := write.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	read, err := db.Begin(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer read.Rollback()
+	page = &PageGraph{Tx: read}
+	budget := &recordReadTestBudget{maxWork: 2, maxBytes: 1 << 20}
+	_, err = page.FTSIndexNamespacePresent(WithFTSMaintenanceBudget(context.Background(), budget), "configured-node-property:")
+	if err == nil || budget.work != 2 {
+		t.Fatalf("probe err=%v work=%d", err, budget.work)
+	}
+}
+
 func TestPageFTSPostingsUseExactTermBoundariesAndSurviveReopen(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "pages")
 	db, err := pagestore.Open(path, pagestore.Options{})

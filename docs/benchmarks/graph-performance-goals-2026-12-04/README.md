@@ -18,19 +18,22 @@ The candidate now:
 - reuses traversal scopes, root tracking objects, page cursors, and fixed uint64
   key buffers;
 - stores CRC-protected edge-type tags in adjacency postings so typed traversals
-  reject non-matching edge records before decoding their payloads;
+  reject non-matching edge records before decoding their payloads, and checks
+  the exact edge-type index before a mismatched tag can suppress a record;
 - removes the redundant `edge-order` index and traverses the existing
-  edge-type/ID index for deterministic exports;
+  edge-type/ID index for deterministic exports; catalog records use a new
+  marker so older binaries reject a file they cannot export completely, while
+  this version still reads legacy catalogs;
 - skips an index-maintenance write transaction when a writable page database is
-  already current and has no stale configured-property FTS index;
-- keeps extra virtual mapping headroom on 64-bit Unix so bounded writes can
-  continue while a reader snapshot is open;
+  already current, its manual/declared FTS indexes are ready, and no stale
+  configured-property index remains; all open-time probes share the same budget;
+- keeps extra virtual mapping headroom on 64-bit Unix and falls back to bbolt's
+  base mapping request when address-space limits reject the reserve;
 - hands freshly built changefeed payloads to the stream store without cloning
   them again;
-- disables bbolt's two intermediate flush points and pre-growth file extension,
-  then performs one final synchronous flush after bbolt writes the data pages and
-  the meta page. The final meta page is the commit point, so this preserves the
-  crash ordering while reducing sync calls and allocator slack;
+- retains bbolt's data-page flush before meta publication and its post-meta
+  flush, preserving crash atomicity when a power cut interrupts an in-flight
+  commit;
 - removes the duplicate checkpoint file sync.
 
 The candidate keeps record CRC, size, ID, label, edge-type, and UTF-8 validation;
@@ -72,11 +75,11 @@ Typed fanout uses 4,096 outgoing edges split evenly between `HOT` and `COLD`.
 
 | Case | Metric | Baseline | Candidate |
 |---|---:|---:|---:|
-| `HOT` only | P50 | 11.511 ms | 6.893 ms |
-| `HOT` only | CPU/op | 14.251 ms | 8.404 ms |
+| `HOT` only | P50 | 11.511 ms | 9.274 ms |
+| `HOT` only | CPU/op | 14.251 ms | 11.039 ms |
 | `HOT` only | allocation | 6.30 MB / 139,267 | 3.52 MB / 59,393 |
 | `HOT` only | edge decode / result | 2.000 | 1.000 |
-| all types | CPU/op | 27.880 ms | 23.730 ms |
+| all types | CPU/op | 27.880 ms | 19.866 ms |
 | all types | allocation | 10.16 MB / 204,715 | 7.15 MB / 118,699 |
 
 The unnecessary edge-decode ratio fell from `0.500` to `0`. The typed scan skips
@@ -126,18 +129,18 @@ disabled automatic checkpoint threshold.
 
 | Metric | Baseline | Candidate |
 |---|---:|---:|
-| P50 | 7.036 ms | 3.903 ms |
-| P95 | 8.996 ms | 5.006 ms |
-| P99 | 9.022 ms | 5.607 ms |
-| sync commits/s | 138.9 | 259.7 |
-| CPU/op | 713.6 µs | 602.6 µs |
-| `B/op` | 105,620 | 106,254 |
-| `allocs/op` | 390.2 | 383.3 |
+| P50 | 7.036 ms | 6.034 ms |
+| P95 | 8.996 ms | 7.041 ms |
+| P99 | 9.022 ms | 7.064 ms |
+| sync commits/s | 138.9 | 158.3 |
+| CPU/op | 713.6 µs | 478.6 µs |
+| `B/op` | 105,620 | 105,726 |
+| `allocs/op` | 390.2 | 383.2 |
 
-The byte allocation was `0.6%` higher in this sample while object allocation and
-CPU were lower. The latency and throughput change is consistent with reducing
-two bbolt intermediate `fdatasync` points to one final flush after the new meta
-page is written.
+An experiment that replaced bbolt's two ordered flush points with one final
+flush was removed. It admitted a crash image in which the new meta page was
+durable while one referenced data page was not. The retained implementation
+uses bbolt's data-before-meta and post-meta synchronization.
 
 Checkpoint work now costs `584 ns` P50 and `1.166 µs` maximum, versus `3.019 µs`
 P50 and `3.037 ms` maximum on the baseline. The repeated sync was removed from
@@ -147,12 +150,12 @@ P50 and `3.037 ms` maximum on the baseline. The repeated sync was removed from
 
 | Workload | Metric | Baseline | Candidate |
 |---|---:|---:|---:|
-| 10K cold open | P50 / P95 | 8.831 ms / 13.160 ms | 0.289 ms / 0.364 ms |
-| 10K cold open | CPU/op | 1.736 ms | 0.319 ms |
-| 10K cold open | allocation | 104,636 B / 327.3 | 36,571 B / 207.2 |
-| committed-WAL recovery | P50 / P95 | 18.127 ms / 40.008 ms | 0.665 ms / 1.564 ms |
-| committed-WAL recovery | CPU/op | 4.495 ms | 2.576 ms |
-| committed-WAL recovery | allocation | 1.184 MB / 548.2 | 196,944 B / 410.4 |
+| 10K cold open | P50 / P95 | 8.831 ms / 13.160 ms | 0.277 ms / 0.334 ms |
+| 10K cold open | CPU/op | 1.736 ms | 0.310 ms |
+| 10K cold open | allocation | 104,636 B / 327.3 | 37,400 B / 223.2 |
+| committed-WAL recovery | P50 / P95 | 18.127 ms / 40.008 ms | 0.359 ms / 0.489 ms |
+| committed-WAL recovery | CPU/op | 4.495 ms | 2.370 ms |
+| committed-WAL recovery | allocation | 1.184 MB / 548.2 | 1.115 MB / 425.7 |
 
 The cold-open path avoids a write transaction and commit when the search-history
 stamp is current and no stale configured-property FTS index needs removal. A
@@ -213,7 +216,12 @@ logical tree further in both versions.
 - Digest and cardinality match exactly. The two-hop digest is
   `2223367965494796` with 9,998 rows in both variants.
 - Corrupt adjacency type tags are rejected. Legacy empty postings remain
-  readable. Typed results survive reopen and edge-type mutation.
+  readable. A valid tag copied from another posting cannot suppress a matching
+  edge. Typed results survive reopen and edge-type mutation.
+- Canonical export rejects malformed index keys and a posting count that differs
+  from the edge count.
+- A v0.16.1 binary rejects databases written by this candidate. This candidate
+  reads and exports an untouched v0.16.1 database.
 - `go test -count=1 ./...`, `go vet ./...`, and the final `-race` runs pass.
 
 ## Verification
@@ -226,6 +234,9 @@ go vet ./...
 go test -race -count=1 ./internal/pagestore ./internal/store
 go test -race -count=1 ./internal/engine -run \
   'Test(PageSnapshotGrowthBackpressureReleasesWriter|PageCommit|FTSNamespaceInvalidationUsesOpenBudget|StaleFTSCleanupAndPreparationShareOpenBudget|PageGraph|.*Crash.*|.*Recovery.*)'
+GOOS=js GOARCH=wasm go test -c -o /tmp/latticedb-js.test
+GOOS=wasip1 GOARCH=wasm go test -c -o /tmp/latticedb-wasi.test
+GOOS=plan9 GOARCH=amd64 go test -c -o /tmp/latticedb-plan9.test
 git diff --check
 ```
 
@@ -236,7 +247,8 @@ All final commands passed.
 Final raw logs are stored beside this report:
 
 - `final-{candidate,baseline}-cold-recovery.txt`
-- `final-{candidate,baseline}-commit-single-flush.txt`
+- `final-{candidate,baseline}-commit-durable.txt`
+- `final-candidate-{commit-durable,typed-fanout}-repeat.txt`
 - `final-{candidate,baseline}-checkpoint.txt`
 - `final-{candidate,baseline}-mixed.txt`
 - `final-{candidate,baseline}-concurrency.txt`

@@ -352,6 +352,92 @@ func TestPageGraphTypedPostingDetectsCorruptionAndAcceptsLegacyEmpty(t *testing.
 	}
 }
 
+func TestPageGraphTypedPostingScanChargesFilteredEntries(t *testing.T) {
+	db, err := pagestore.Open(filepath.Join(t.TempDir(), "typed-budget.pages"), pagestore.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	write, err := db.Begin(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := &PageGraph{Tx: write}
+	for _, id := range []uint64{1, 2} {
+		if err := page.PutNode(&NodeRecord{ID: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for id := uint64(10); id < 18; id++ {
+		if err := page.PutEdge(&EdgeRecord{ID: id, SourceID: 1, TargetID: 2, Type: "OTHER"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := write.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	read, err := db.Begin(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer read.Rollback()
+	page = &PageGraph{Tx: read}
+	budget := &recordReadTestBudget{maxWork: 4, maxBytes: 1 << 20}
+	visits := 0
+	err = page.VisitOutgoingType(WithPageReadBudget(context.Background(), budget), 1, "WANTED", func(uint64) error {
+		visits++
+		return nil
+	})
+	if !errors.Is(err, errRecordReadTestBudget) || visits != 0 || budget.work != 4 {
+		t.Fatalf("typed scan err=%v visits=%d work=%d", err, visits, budget.work)
+	}
+}
+
+func TestPageGraphTypedPostingRejectsMismatchedValidTag(t *testing.T) {
+	db, err := pagestore.Open(filepath.Join(t.TempDir(), "typed-tag-mismatch.pages"), pagestore.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	write, err := db.Begin(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := &PageGraph{Tx: write}
+	for _, id := range []uint64{1, 2} {
+		if err := page.PutNode(&NodeRecord{ID: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, edge := range []*EdgeRecord{
+		{ID: 10, SourceID: 1, TargetID: 2, Type: "KEEP"},
+		{ID: 20, SourceID: 1, TargetID: 2, Type: "OTHER"},
+	} {
+		if err := page.PutEdge(edge); err != nil {
+			t.Fatal(err)
+		}
+	}
+	otherTag, err := write.Get(pageOutgoing, pagePair(1, 20))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := write.Put(pageOutgoing, pagePair(1, 10), otherTag); err != nil {
+		t.Fatal(err)
+	}
+	if err := write.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	read, err := db.Begin(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer read.Rollback()
+	page = &PageGraph{Tx: read}
+	if err := page.VisitOutgoingType(context.Background(), 1, "KEEP", func(uint64) error { return nil }); err == nil {
+		t.Fatal("mismatched valid posting tag silently hid the KEEP edge")
+	}
+}
+
 func TestPageGraphTypedScanSkipsNonMatchingEdgeRecordDecode(t *testing.T) {
 	db, err := pagestore.Open(filepath.Join(t.TempDir(), "typed-skip.pages"), pagestore.Options{})
 	if err != nil {
@@ -401,6 +487,67 @@ func TestPageGraphTypedScanSkipsNonMatchingEdgeRecordDecode(t *testing.T) {
 		return page.VisitEdge(context.Background(), id, func(*EdgeRecord) error { return nil })
 	}); err == nil {
 		t.Fatal("all-type scan unexpectedly decoded only matching edge records")
+	}
+}
+
+func TestPageGraphCanonicalVisitRejectsMalformedOrMissingIndex(t *testing.T) {
+	db, err := pagestore.Open(filepath.Join(t.TempDir(), "canonical-index.pages"), pagestore.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	write, err := db.Begin(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := &PageGraph{Tx: write}
+	for _, id := range []uint64{1, 2} {
+		if err := page.PutNode(&NodeRecord{ID: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := page.PutEdge(&EdgeRecord{ID: 10, SourceID: 1, TargetID: 2, Type: "KEEP"}); err != nil {
+		t.Fatal(err)
+	}
+	entry := pageStringID("KEEP", 10)
+	suffixed := append(append([]byte(nil), entry...), 0)
+	if err := write.Put(pageEdgeTypes, suffixed, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := write.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	read, err := db.Begin(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (&PageGraph{Tx: read}).VisitCanonicalEdges(context.Background(), func(*EdgeRecord) error { return nil }); err == nil {
+		t.Fatal("suffixed canonical index key was accepted")
+	}
+	if err := read.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+
+	write, err = db.Begin(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := write.Delete(pageEdgeTypes, entry); err != nil {
+		t.Fatal(err)
+	}
+	if err := write.Delete(pageEdgeTypes, suffixed); err != nil {
+		t.Fatal(err)
+	}
+	if err := write.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	read, err = db.Begin(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer read.Rollback()
+	if err := (&PageGraph{Tx: read}).VisitCanonicalEdges(context.Background(), func(*EdgeRecord) error { return nil }); err == nil {
+		t.Fatal("missing canonical index entry was accepted")
 	}
 }
 

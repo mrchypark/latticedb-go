@@ -1,4 +1,9 @@
+Final verification on 2026-12-05:
+
 go test -count=1 ./...
+PASS
+
+(cd conformance/go && go test -count=1 ./...)
 PASS
 
 go vet ./...
@@ -10,26 +15,35 @@ PASS
 go test -race -count=1 ./internal/engine -run 'Test(PageSnapshotGrowthBackpressureReleasesWriter|PageCommit|FTSNamespaceInvalidationUsesOpenBudget|StaleFTSCleanupAndPreparationShareOpenBudget|PageGraph|.*Crash.*|.*Recovery.*)'
 PASS
 
-go test -race -count=1 ./internal/pagestore
-PASS
-
-go test -count=1 ./internal/pagestore -run TestMappedHeadroomForExistingStore
-PASS
-
-go test -count=1 ./internal/store -run 'Test.*Stream'
-PASS
-
-go test -count=1 ./internal/engine -run 'Test.*(Stream|Changefeed|Property)'
+python3 scripts/test_compare_graph_benchmarks.py
 PASS
 
 git diff --check
 PASS
 
-GOOS=windows GOARCH=amd64 go test -c -o /tmp/latticedb-pagestore-windows.test.exe ./internal/pagestore
+GOOS=windows GOARCH=amd64 go test -c ./internal/pagestore
 PASS
 
-GOOS=linux GOARCH=amd64 go test -c -o /tmp/latticedb-pagestore-linux.test ./internal/pagestore
+GOOS=linux GOARCH=amd64 go test -c ./internal/pagestore
 PASS
+
+GOOS=windows GOARCH=amd64 go test -c ./internal/store
+PASS
+
+GOOS=js GOARCH=wasm go test -c
+PASS
+
+GOOS=wasip1 GOARCH=wasm go test -c
+PASS
+
+GOOS=plan9 GOARCH=amd64 go test -c
+PASS
+
+Two-version compatibility check:
+- A database created by this candidate is rejected by v0.16.1 with
+  "invalid page catalog record" instead of silently exporting zero edges.
+- An untouched v0.16.1 database opens and exports its one edge with this
+  candidate.
 
 Final benchmark invariants:
 

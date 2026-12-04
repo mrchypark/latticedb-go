@@ -13,7 +13,7 @@ def report(go_text, zig_text):
     go = {}
     for line in go_text.splitlines():
         line = re.sub(r'\s+[\d.]+ cpu-ns/op(?=\s|$)', '', line)
-        match = re.fullmatch(r'BenchmarkGraphTraversalDisk/(\w+)-\d+\s+\d+\s+([\d.]+) ns/op\s+(\d+) B/op\s+(\d+) allocs/op\s*', line)
+        match = re.fullmatch(r'BenchmarkGraphTraversalDisk/(\w+)-\d+\s+\d+\s+([\d.]+) ns/op(?:\s+\S+\s+\S+)*?\s+(\d+) B/op\s+(\d+) allocs/op\s*', line)
         if match:
             name, ns, size, allocs = match.groups()
             go.setdefault(name, []).append((float(ns), int(size), int(allocs)))

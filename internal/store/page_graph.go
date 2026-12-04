@@ -175,16 +175,34 @@ func (graph *PageGraph) VisitIncomingType(ctx context.Context, id uint64, kind s
 func (graph *PageGraph) visitTypedIDs(ctx context.Context, bucket string, id uint64, kind string, visit func(uint64) error) error {
 	prefix := pageID(id)
 	kindHash := crc32.ChecksumIEEE([]byte(kind))
+	typeKeyScratch := make([]byte, 4+len(kind)+8)
+	binary.BigEndian.PutUint32(typeKeyScratch, uint32(len(kind)))
+	copy(typeKeyScratch[4:], kind)
+	budget := pageReadBudgetFromContext(ctx)
 	return graph.Tx.ScanPairIDsValue(ctx, bucket, prefix, pagePrefixEnd(prefix), func(id uint64, value []byte) error {
+		if budget != nil {
+			if err := budget.ReservePageRead(1, 0); err != nil {
+				return err
+			}
+		}
 		if err := ValidateEntityID(id); err != nil {
 			return err
 		}
 		matches, err := pagePostingTypeMatches(value, kindHash)
 		if err != nil || !matches {
-			if err == nil {
-				recordTypedPosting(false)
+			if err != nil {
+				return err
 			}
-			return err
+			binary.BigEndian.PutUint64(typeKeyScratch[4+len(kind):], id)
+			indexed, err := graph.Tx.Has(pageEdgeTypes, typeKeyScratch)
+			if err != nil {
+				return err
+			}
+			if indexed {
+				return errors.New("typed posting disagrees with edge type index")
+			}
+			recordTypedPosting(false)
+			return nil
 		}
 		recordTypedPosting(true)
 		return visit(id)
@@ -419,12 +437,13 @@ func (graph *PageGraph) changeCount(bucket string, add bool) error {
 // type-and-ID index already provides deterministic export traversal, so the
 // redundant source/target ordering index is not stored on disk.
 func (graph *PageGraph) VisitCanonicalEdges(ctx context.Context, visit func(*EdgeRecord) error) error {
-	return graph.Tx.Scan(ctx, pageEdgeTypes, nil, nil, func(key, _ []byte) error {
+	var visited uint64
+	if err := graph.Tx.Scan(ctx, pageEdgeTypes, nil, nil, func(key, _ []byte) error {
 		if len(key) < 13 {
 			return errors.New("invalid edge type index key")
 		}
 		typeBytes := binary.BigEndian.Uint32(key)
-		if uint64(typeBytes) > uint64(len(key)-12) {
+		if uint64(typeBytes) != uint64(len(key)-12) {
 			return errors.New("invalid edge type index key")
 		}
 		id := binary.BigEndian.Uint64(key[4+typeBytes:])
@@ -435,6 +454,17 @@ func (graph *PageGraph) VisitCanonicalEdges(ctx context.Context, visit func(*Edg
 		if edge == nil || edge.Type != string(key[4:4+typeBytes]) {
 			return errors.New("edge type index disagrees with record")
 		}
+		visited++
 		return visit(edge)
-	})
+	}); err != nil {
+		return err
+	}
+	count, err := graph.count(pageEdges)
+	if err != nil {
+		return err
+	}
+	if visited != count {
+		return fmt.Errorf("edge type index has %d entries for %d edges", visited, count)
+	}
+	return nil
 }

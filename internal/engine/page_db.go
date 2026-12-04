@@ -250,11 +250,24 @@ func openPageDB(ctx context.Context, path string, files store.DatabaseFiles, loc
 			}
 		}
 	} else {
-		staleConfiguredFTS, scanErr := graph.PageBase.FTSIndexNamespacePresent(ctx, ftsConfiguredPropertyPrefix)
-		if scanErr != nil {
-			return nil, scanErr
+		ftsBudget := &ftsIndexBudget{maxWork: opts.DerivedIndexBuildMaxWork, maxBytes: opts.DerivedIndexBuildMaxLogicalBytes}
+		ftsCtx := store.WithFTSMaintenanceBudget(ctx, ftsBudget)
+		maintenanceRequired := !graph.PageBase.SearchIndexesCurrent || len(ftsProperties) != 0 ||
+			(opts.VectorIndexMode == VectorIndexHNSWSynchronous && graph.VectorDimensions != 0)
+		if !maintenanceRequired {
+			ready, readyErr := pageFTSIndexesReady(ftsCtx, graph.PageBase, graph)
+			if readyErr != nil {
+				return nil, readyErr
+			}
+			if ready {
+				staleConfiguredFTS, scanErr := graph.PageBase.FTSIndexNamespacePresent(ftsCtx, ftsConfiguredPropertyPrefix)
+				if scanErr != nil {
+					return nil, scanErr
+				}
+				maintenanceRequired = staleConfiguredFTS
+			}
 		}
-		if !(graph.PageBase.SearchIndexesCurrent && len(ftsProperties) == 0 && !staleConfiguredFTS && (opts.VectorIndexMode != VectorIndexHNSWSynchronous || graph.VectorDimensions == 0)) {
+		if maintenanceRequired {
 			if err = read.Rollback(); err != nil {
 				return nil, err
 			}
@@ -266,8 +279,6 @@ func openPageDB(ctx context.Context, path string, files store.DatabaseFiles, loc
 			page := &store.PageGraph{Tx: write}
 			buildGraph := *graph
 			buildGraph.PageBase = page
-			ftsBudget := &ftsIndexBudget{maxWork: opts.DerivedIndexBuildMaxWork, maxBytes: opts.DerivedIndexBuildMaxLogicalBytes}
-			ftsCtx := store.WithFTSMaintenanceBudget(ctx, ftsBudget)
 			if !graph.PageBase.SearchIndexesCurrent {
 				lifecycleBudget := &directSearchBudget{ctx: ctx, maxWork: opts.VectorIndexBuildMaxWork, maxBytes: opts.VectorIndexBuildMaxLogicalBytes}
 				lifecycleStage := &pageVectorBuildBudget{maxStagedBytes: opts.VectorIndexBuildMaxLogicalBytes}
