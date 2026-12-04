@@ -130,6 +130,7 @@ func TestDeleteCheckedSavepointAndBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer tx.Rollback()
 	sp, err = tx.BeginSavepoint(1 << 20)
 	if err != nil {
 		t.Fatal(err)

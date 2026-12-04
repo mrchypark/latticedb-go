@@ -79,3 +79,9 @@ CI 정책의 로컬 6개 테스트 그룹, `bash -n`, `actionlint`가 통과했�
 동일 head의 열린 PR만으로 브랜치 검사를 생략하지 않는다. 충돌로 PR 워크플로가 시작되지 않을 수 있으므로, PR 상세에서 충돌 없음과 최신 head를 확인하고, 같은 저장소·브랜치·head SHA·base SHA·PR 번호에 연결된 `test.yml` 실행도 확인한다. 대기·실행 중이거나 성공한 실행만 중복 검사를 대체한다. 조회 오류, 비어 있는 실행, 실패·취소·승인 대기에서는 브랜치 전체 행렬을 유지한다. 이 추가 조건은 Actions 읽기 권한을 사용한다.
 
 [GitHub의 충돌 시 PR 워크플로 제한](https://docs.github.com/en/actions/how-tos/troubleshoot-workflows)을 확인하고, 실행 유무·상태·식별자 및 API 실패를 회귀 테스트로 검증했다. 이전 6개 그룹 검증에 이 조건을 추가해 최종 정책은 9개 그룹이다.
+
+## 원격 릴리즈 검사에서 확인한 테스트 수정
+
+PR #279의 첫 macOS 실행은 `TestDumpUsesSingleGenerationDuringConcurrentWrites`에서 mmap 확장 보호 오류로 실패했다. 반복 dump와 50회 쓰기를 스케줄러에 맡겨 진행하던 시험을, 첫 노드 출력 뒤 dump를 정지하고 한 번의 쓰기를 커밋하는 시험으로 바꿨다. 재개한 출력은 이전 버전, 새 dump는 새 버전이어야 하며 속성의 존재도 확인한다. 일반·race 100회 반복이 통과했다. 운영 저장 코드와 mmap 보호 조건은 유지한다.
+
+첫 Windows 실행은 `TestDeleteCheckedSavepointAndBudget`의 두 번째 트랜잭션이 열려 있어 파일 정리가 실패했다. 첫 트랜잭션의 defer는 재할당한 변수의 새 트랜잭션을 닫지 않으므로 두 번째 Begin 직후에도 Rollback을 등록했다. 관련 race 20회 반복과 Windows 테스트 교차 컴파일을 검증했다. 실제 Windows 재검증은 PR CI가 담당한다.

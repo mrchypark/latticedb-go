@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 )
 
 type shortWriter struct{}
@@ -313,6 +314,25 @@ func TestConcurrentCSVExportsNeverPublishDanglingManifest(t *testing.T) {
 	}
 }
 
+// Pause after the first node reaches the output. The writer must commit while
+// that snapshot stays pinned, and the remaining output must keep its version.
+type generationDumpWriter struct {
+	data   bytes.Buffer
+	paused chan struct{}
+	resume chan struct{}
+	writes int
+}
+
+func (writer *generationDumpWriter) Write(data []byte) (int, error) {
+	n, err := writer.data.Write(data)
+	writer.writes++
+	if writer.writes == 2 {
+		close(writer.paused)
+		<-writer.resume
+	}
+	return n, err
+}
+
 func TestDumpUsesSingleGenerationDuringConcurrentWrites(t *testing.T) {
 	db, err := Open(filepath.Join(t.TempDir(), "export-snapshot.ltdb"), OpenOptions{Create: true})
 	if err != nil {
@@ -330,29 +350,38 @@ func TestDumpUsesSingleGenerationDuringConcurrentWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	writer := &generationDumpWriter{paused: make(chan struct{}), resume: make(chan struct{})}
 	done := make(chan error, 1)
-	go func() {
-		for version := int64(1); version <= 50; version++ {
-			if _, err := db.Query("MATCH (n:Item) SET n.version = $version", map[string]Value{"version": version}); err != nil {
-				done <- err
-				return
-			}
+	var release sync.Once
+	joined := false
+	defer func() {
+		release.Do(func() { close(writer.resume) })
+		if !joined {
+			<-done
 		}
-		done <- nil
 	}()
-	for {
-		select {
-		case err := <-done:
-			if err != nil {
-				t.Fatal(err)
-			}
-			return
-		default:
-		}
-		data, err := db.Dump()
-		if err != nil {
-			t.Fatal(err)
-		}
+	go func() { done <- db.DumpTo(writer) }()
+	select {
+	case <-writer.paused:
+	case err := <-done:
+		joined = true
+		t.Fatalf("dump returned before the concurrent write: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("dump did not reach its first node")
+	}
+	// One bounded update tests snapshot consistency without accumulating pinned
+	// pages until the unchanged mmap-growth guard rejects an unrelated write.
+	if _, err := db.Query("MATCH (n:Item) SET n.version = $version", map[string]Value{"version": int64(1)}); err != nil {
+		t.Fatal(err)
+	}
+	release.Do(func() { close(writer.resume) })
+	err = <-done
+	joined = true
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertVersion := func(data []byte, expected int64) {
+		t.Helper()
 		var dump struct {
 			Nodes []struct {
 				Properties map[string]struct {
@@ -363,8 +392,20 @@ func TestDumpUsesSingleGenerationDuringConcurrentWrites(t *testing.T) {
 		if err := json.Unmarshal(data, &dump); err != nil {
 			t.Fatal(err)
 		}
-		if len(dump.Nodes) != 2 || dump.Nodes[0].Properties["version"].Int != dump.Nodes[1].Properties["version"].Int {
-			t.Fatalf("torn dump: %s", data)
+		if len(dump.Nodes) != 2 {
+			t.Fatalf("dump node count differs from 2: %s", data)
+		}
+		for _, node := range dump.Nodes {
+			version, present := node.Properties["version"]
+			if !present || version.Int != expected {
+				t.Fatalf("dump version differs from %d: %s", expected, data)
+			}
 		}
 	}
+	assertVersion(writer.data.Bytes(), 0)
+	current, err := db.Dump()
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertVersion(current, 1)
 }
