@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/mrchypark/latticedb-go/internal/store"
 )
@@ -26,14 +25,8 @@ func (db *DB) CompactContext(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	for !db.writeMu.TryLock() {
-		timer := time.NewTimer(time.Millisecond)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
-		case <-timer.C:
-		}
+	if err := db.writeMu.LockContext(ctx); err != nil {
+		return err
 	}
 	defer db.writeMu.Unlock()
 	return db.compactWithWriterHeld(ctx)

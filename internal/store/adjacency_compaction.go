@@ -78,7 +78,6 @@ func (c *AdjacencyCompactor) Step(maxChunks int) (done, changed bool) {
 		} else {
 			c.result.Incoming = replaceAdjacency(c.result.Incoming, c.listID, compacted)
 		}
-		changed = true
 		return true, true
 	}
 	return false, changed

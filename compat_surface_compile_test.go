@@ -18,17 +18,13 @@ var (
 )
 
 var _ = OpenOptions{
-	Create:               true,
-	ReadOnly:             true,
-	EnableWAL:            true,
-	DisableWAL:           false,
-	EnableAdjacencyCache: true,
-	EnableVectors:        true,
-	EnableVector:         true,
-	DisableLock:          false,
-	VectorDimensions:     128,
-	VectorNamespaces:     []VectorNamespace{{Property: "embedding", Dimensions: 128, Metric: VectorMetricL2}},
-	FTSProperties:        []string{"body"},
+	Create:           true,
+	ReadOnly:         true,
+	EnableVector:     true,
+	DisableLock:      false,
+	VectorDimensions: 128,
+	VectorNamespaces: []VectorNamespace{{Property: "embedding", Dimensions: 128, Metric: VectorMetricL2}},
+	FTSProperties:    []string{"body"},
 }
 
 var _ = QueryOptions{
@@ -59,7 +55,7 @@ var compatUpstreamMethods = []any{
 	(*Tx).IsReadOnly, (*Tx).IsActive, (*Tx).Commit, (*Tx).Rollback,
 	(*Tx).CreateNode, (*Tx).DeleteNode, (*Tx).NodeExists, (*Tx).GetNode,
 	(*Tx).SetProperty, (*Tx).GetProperty, (*Tx).FindNodesByLabelProperty,
-	(*Tx).SetVector, (*Tx).BatchInsertVectors, (*Tx).BatchInsert, (*Tx).FTSIndex,
+	(*Tx).SetVector, (*Tx).BatchInsertVectors, (*Tx).FTSIndex,
 	(*Tx).PublishStream, (*Tx).PublishStreamGetSequence, (*Tx).SetStreamOffset,
 	(*Tx).TrimStream, (*Tx).CreateEdge, (*Tx).DeleteEdge,
 	(*Tx).SetEdgeProperty, (*Tx).GetEdgeProperty, (*Tx).RemoveEdgeProperty,

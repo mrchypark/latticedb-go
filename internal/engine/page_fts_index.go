@@ -627,8 +627,6 @@ func (db *DB) pageIndexedFTSSearch(ctx context.Context, graph *store.GraphState,
 	if stats.Documents == 0 {
 		return []FTSSearchResult{}, true, nil
 	}
-	if opts.MaxDistance != 0 {
-	}
 	termsForPosting, heldBytes, err := pageFTSPostingTerms(ctx, page, index, terms, opts, budget)
 	if err != nil {
 		return nil, true, err

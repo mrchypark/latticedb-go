@@ -183,11 +183,127 @@ func (plan *queryPlan) compareOrderedRowsWithBudget(left, right queryRow, budget
 }
 
 func (plan *queryPlan) compareOrderedQueryRowsWithBudget(left, right orderedQueryRow, budget *queryBudget) (int, error) {
-	comparison, err := plan.compareOrderedRowsWithBudget(left.row, right.row, budget)
+	var comparison int
+	var err error
+	if len(left.keys) == len(plan.orderClauses) && len(right.keys) == len(plan.orderClauses) && len(plan.orderClauses) != 0 {
+		for j, clause := range plan.orderClauses {
+			comparison, err = compareOrderValuesWithBudget(left.keys[j], right.keys[j], budget)
+			if err != nil {
+				return 0, err
+			}
+			if clause.Desc {
+				comparison = -comparison
+			}
+			if comparison != 0 {
+				return comparison, nil
+			}
+		}
+		comparison, err = compareRowBindingsWithBudget(left.row, right.row, budget)
+	} else {
+		comparison, err = plan.compareOrderedRowsWithBudget(left.row, right.row, budget)
+	}
 	if err != nil || comparison != 0 {
 		return comparison, err
 	}
 	return cmp.Compare(left.sequence, right.sequence), nil
+}
+
+func hasComputedOrderClause(clauses []orderClause) bool {
+	for _, clause := range clauses {
+		if clause.Kind == projectionExpr && clause.Expr != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// sortRowsWithOrderClauses precomputes expression sort keys once per row
+// (Schwartzian transform) when any ORDER BY item is a computed expression.
+func sortRowsWithOrderClauses(rows []queryRow, clauses []orderClause, tieBreak bool, budget *queryBudget) error {
+	if len(rows) <= 1 || len(clauses) == 0 {
+		return nil
+	}
+	if !hasComputedOrderClause(clauses) {
+		return sortQueryRows(rows, func(left, right queryRow) (int, error) {
+			for _, clause := range clauses {
+				comparison, err := compareOrderValuesWithBudget(clause.value(left), clause.value(right), budget)
+				if err != nil {
+					return 0, err
+				}
+				if clause.Desc {
+					comparison = -comparison
+				}
+				if comparison != 0 {
+					return comparison, nil
+				}
+			}
+			if tieBreak {
+				return compareRowBindingsWithBudget(left, right, budget)
+			}
+			return 0, nil
+		}, budget)
+	}
+	type keyedRow struct {
+		row  queryRow
+		keys []any
+	}
+	width := len(clauses)
+	var keyBytes uint64
+	defer func() {
+		if budget != nil {
+			budget.releaseTemporary(keyBytes)
+		}
+	}()
+	if budget != nil {
+		scaffold := uint64(len(rows)) * (48 + uint64(width)*16)
+		if err := budget.chargeTemporary(scaffold); err != nil {
+			return err
+		}
+		keyBytes = saturatingAdd(keyBytes, scaffold)
+	}
+	keyed := make([]keyedRow, len(rows))
+	for i, row := range rows {
+		keys := make([]any, width)
+		for j, clause := range clauses {
+			val, err := clause.eval(row, budget)
+			if err != nil {
+				return err
+			}
+			keys[j] = val
+			if budget != nil {
+				b := queryValueBytes(val)
+				if err := budget.chargeTemporary(b); err != nil {
+					return err
+				}
+				keyBytes = saturatingAdd(keyBytes, b)
+			}
+		}
+		keyed[i] = keyedRow{row: row, keys: keys}
+	}
+	if err := sortQueryRows(keyed, func(left, right keyedRow) (int, error) {
+		for j, clause := range clauses {
+			comparison, err := compareOrderValuesWithBudget(left.keys[j], right.keys[j], budget)
+			if err != nil {
+				return 0, err
+			}
+			if clause.Desc {
+				comparison = -comparison
+			}
+			if comparison != 0 {
+				return comparison, nil
+			}
+		}
+		if tieBreak {
+			return compareRowBindingsWithBudget(left.row, right.row, budget)
+		}
+		return 0, nil
+	}, budget); err != nil {
+		return err
+	}
+	for i := range keyed {
+		rows[i] = keyed[i].row
+	}
+	return nil
 }
 
 // compareRowBindingsWithBudget accounts for the binding-ID scan used to make

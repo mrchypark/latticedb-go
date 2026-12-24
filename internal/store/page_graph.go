@@ -54,9 +54,13 @@ func pagePostingTypeMatches(value []byte, kindHash uint32) (bool, error) {
 // PageGraph is scoped to one storage transaction. It never caches the graph;
 // returned records own their data and scans decode one record at a time.
 type PageGraph struct {
-	Tx                   *pagestore.Tx
-	MaxRecordBytes       uint64
-	SearchIndexesCurrent bool
+	Tx                    *pagestore.Tx
+	MaxRecordBytes        uint64
+	SearchIndexesCurrent  bool
+	nodePropIndexes       PropertyIndexes
+	nodePropIndexesLoaded bool
+	edgePropIndexes       PropertyIndexes
+	edgePropIndexesLoaded bool
 }
 
 func pageID(id uint64) []byte { var key [8]byte; binary.BigEndian.PutUint64(key[:], id); return key[:] }
@@ -293,11 +297,11 @@ func (graph *PageGraph) PutEdge(edge *EdgeRecord) error {
 		return fmt.Errorf("%w: page edge exceeds limit", ErrLoadResourceLimit)
 	}
 	for _, id := range []uint64{edge.SourceID, edge.TargetID} {
-		node, err := graph.GetNode(id)
+		exists, err := graph.Tx.Has(pageNodes, pageID(id))
 		if err != nil {
 			return err
 		}
-		if node == nil {
+		if !exists {
 			return errors.New("page edge endpoint is missing")
 		}
 	}

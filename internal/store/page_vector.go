@@ -8,9 +8,41 @@ import (
 	"fmt"
 	"math"
 	"math/bits"
+	"strings"
+	"sync"
 
 	"github.com/mrchypark/latticedb-go/internal/pagestore"
 )
+
+const maxNamespaceHashCache = 256
+
+var (
+	emptyNamespaceHash = sha256.Sum256(nil)
+	namespaceHashMu    sync.RWMutex
+	namespaceHashCache = make(map[string][sha256.Size]byte)
+)
+
+func namespaceHash(namespace string) [sha256.Size]byte {
+	if namespace == "" {
+		return emptyNamespaceHash
+	}
+	namespaceHashMu.RLock()
+	h, ok := namespaceHashCache[namespace]
+	namespaceHashMu.RUnlock()
+	if ok {
+		return h
+	}
+	h = sha256.Sum256([]byte(namespace))
+	if len(namespace) <= 1024 {
+		namespaceHashMu.Lock()
+		if len(namespaceHashCache) >= maxNamespaceHashCache {
+			clear(namespaceHashCache)
+		}
+		namespaceHashCache[strings.Clone(namespace)] = h
+		namespaceHashMu.Unlock()
+	}
+	return h
+}
 
 const pageVectorBucket = "vector-hnsw"
 
@@ -49,18 +81,22 @@ type PageVectorMeta struct {
 }
 
 func (index PageVectorIndex) prefix() []byte {
-	h := sha256.Sum256([]byte(index.Namespace))
+	h := namespaceHash(index.Namespace)
 	return h[:]
 }
 
 func (index PageVectorIndex) metaKey() []byte {
-	return append([]byte{0}, index.prefix()...)
+	h := namespaceHash(index.Namespace)
+	key := make([]byte, 1+sha256.Size)
+	key[0] = 0
+	copy(key[1:], h[:])
+	return key
 }
 
 func (index PageVectorIndex) key(id uint64) []byte {
 	key := make([]byte, 1+sha256.Size+8)
 	key[0] = 1
-	hash := sha256.Sum256([]byte(index.Namespace))
+	hash := namespaceHash(index.Namespace)
 	copy(key[1:], hash[:])
 	binary.BigEndian.PutUint64(key[1+sha256.Size:], id)
 	return key

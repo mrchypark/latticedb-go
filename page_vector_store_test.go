@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"hash/crc32"
+	"math"
 	"path/filepath"
 	"testing"
 
@@ -28,7 +29,7 @@ func TestPageVectorRecordsReopenAndRollback(t *testing.T) {
 	if err := index.Put(7, &store.PageVectorNode{Level: 1, Neighbors: [][]uint64{{8}, {8}}, Vector: []float32{1.25, -2}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := index.Put(8, &store.PageVectorNode{Level: 0, Neighbors: [][]uint64{{7}}, Vector: []float32{0, -0.0}}); err != nil {
+	if err := index.Put(8, &store.PageVectorNode{Level: 0, Neighbors: [][]uint64{{7}}, Vector: []float32{0, float32(math.Copysign(0, -1))}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := w.Commit(); err != nil {

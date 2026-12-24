@@ -90,18 +90,13 @@ func Open(path string, opts OpenOptions) (*DB, error) {
 	return OpenContext(context.Background(), path, opts)
 }
 
-func OpenContext(ctx context.Context, path string, opts OpenOptions) (*DB, error) {
-	if err := validateOpenOptions(opts); err != nil {
-		return nil, wrapError(err)
-	}
-	inner, err := engine.OpenContext(ctx, path, engine.OpenOptions{
-		PageStorage:                       path != ":memory:",
-		Create:                            opts.Create,
+func toEngineOpenOptions(opts OpenOptions, pageStorage, includeCreateAndLock bool) engine.OpenOptions {
+	out := engine.OpenOptions{
+		PageStorage:                       pageStorage,
 		ReadOnly:                          opts.ReadOnly,
-		DisableLock:                       opts.DisableLock,
 		CacheSizeMB:                       opts.CacheSizeMB,
 		PageSize:                          opts.PageSize,
-		EnableVector:                      opts.EnableVector || opts.EnableVectors,
+		EnableVector:                      opts.EnableVector,
 		VectorIndexMode:                   engine.VectorIndexMode(opts.VectorIndexMode),
 		VectorM:                           opts.VectorM,
 		VectorDimensions:                  opts.VectorDimensions,
@@ -121,7 +116,19 @@ func OpenContext(ctx context.Context, path string, opts OpenOptions) (*DB, error
 		DerivedIndexBuildMaxLogicalBytes:  opts.DerivedIndexBuildMaxLogicalBytes,
 		MaxGenerationLeases:               opts.MaxGenerationLeases,
 		MaxRetainedGenerationLogicalBytes: opts.MaxRetainedGenerationLogicalBytes,
-	})
+	}
+	if includeCreateAndLock {
+		out.Create = opts.Create
+		out.DisableLock = opts.DisableLock
+	}
+	return out
+}
+
+func OpenContext(ctx context.Context, path string, opts OpenOptions) (*DB, error) {
+	if err := validateOpenOptions(opts); err != nil {
+		return nil, wrapError(err)
+	}
+	inner, err := engine.OpenContext(ctx, path, toEngineOpenOptions(opts, path != ":memory:", true))
 	if err != nil {
 		return nil, wrapError(err)
 	}
@@ -133,32 +140,7 @@ func Deserialize(data []byte, opts OpenOptions) (*DB, error) {
 	if err := validateOpenOptions(opts); err != nil {
 		return nil, wrapError(err)
 	}
-	inner, err := engine.Deserialize(data, engine.OpenOptions{
-		PageStorage:                       false,
-		ReadOnly:                          opts.ReadOnly,
-		CacheSizeMB:                       opts.CacheSizeMB,
-		PageSize:                          opts.PageSize,
-		EnableVector:                      opts.EnableVector || opts.EnableVectors,
-		VectorIndexMode:                   engine.VectorIndexMode(opts.VectorIndexMode),
-		VectorM:                           opts.VectorM,
-		VectorDimensions:                  opts.VectorDimensions,
-		VectorNamespaces:                  slices.Clone(opts.VectorNamespaces),
-		FTSProperties:                     slices.Clone(opts.FTSProperties),
-		Durability:                        engine.DurabilityMode(opts.Durability),
-		BackupDirectory:                   opts.BackupDirectory,
-		WALCheckpointThresholdBytes:       opts.WALCheckpointThresholdBytes,
-		ChangefeedMaxBytes:                opts.ChangefeedMaxBytes,
-		MaxDatabaseSnapshotBytes:          opts.MaxDatabaseSnapshotBytes,
-		RecoveryMaxDecodedBytes:           opts.RecoveryMaxDecodedBytes,
-		RecoveryMaxFrames:                 opts.RecoveryMaxFrames,
-		RecoveryMaxWork:                   opts.RecoveryMaxWork,
-		VectorIndexBuildMaxWork:           opts.VectorIndexBuildMaxWork,
-		VectorIndexBuildMaxLogicalBytes:   opts.VectorIndexBuildMaxLogicalBytes,
-		DerivedIndexBuildMaxWork:          opts.DerivedIndexBuildMaxWork,
-		DerivedIndexBuildMaxLogicalBytes:  opts.DerivedIndexBuildMaxLogicalBytes,
-		MaxGenerationLeases:               opts.MaxGenerationLeases,
-		MaxRetainedGenerationLogicalBytes: opts.MaxRetainedGenerationLogicalBytes,
-	})
+	inner, err := engine.Deserialize(data, toEngineOpenOptions(opts, false, false))
 	if err != nil {
 		return nil, wrapError(err)
 	}
@@ -168,15 +150,6 @@ func Deserialize(data []byte, opts OpenOptions) (*DB, error) {
 func validateOpenOptions(opts OpenOptions) error {
 	if opts.PageSize != 0 && (opts.PageSize < 1024 || opts.PageSize > 65536 || opts.PageSize&(opts.PageSize-1) != 0) {
 		return fmt.Errorf("%w: PageSize", ErrUnsupportedOption)
-	}
-	if opts.DisableWAL {
-		return fmt.Errorf("%w: disabling WAL is unavailable", ErrUnsupportedOption)
-	}
-	if opts.EnableWAL {
-		return fmt.Errorf("%w: EnableWAL", ErrUnsupportedOption)
-	}
-	if opts.EnableAdjacencyCache {
-		return fmt.Errorf("%w: EnableAdjacencyCache", ErrUnsupportedOption)
 	}
 	return nil
 }
@@ -607,15 +580,7 @@ func (db *DB) DropEdgePropertyIndex(edgeType, property string) error {
 	return wrapError(inner.DropEdgePropertyIndex(edgeType, property))
 }
 
-func (db *DB) VectorIndexStats() (VectorIndexStats, error) {
-	inner, err := db.requireOpen()
-	if err != nil {
-		return VectorIndexStats{}, wrapError(err)
-	}
-	stats, err := inner.VectorIndexStats()
-	if err != nil {
-		return VectorIndexStats{}, wrapError(err)
-	}
+func toVectorIndexStats(stats engine.VectorIndexStats) VectorIndexStats {
 	return VectorIndexStats{
 		LiveEntries:                stats.LiveEntries,
 		IndexEntries:               stats.IndexEntries,
@@ -629,7 +594,19 @@ func (db *DB) VectorIndexStats() (VectorIndexStats, error) {
 		ExactFallbacks:             stats.ExactFallbacks,
 		Rebuilds:                   stats.Rebuilds,
 		RebuildNanoseconds:         stats.RebuildNanoseconds,
-	}, nil
+	}
+}
+
+func (db *DB) VectorIndexStats() (VectorIndexStats, error) {
+	inner, err := db.requireOpen()
+	if err != nil {
+		return VectorIndexStats{}, wrapError(err)
+	}
+	stats, err := inner.VectorIndexStats()
+	if err != nil {
+		return VectorIndexStats{}, wrapError(err)
+	}
+	return toVectorIndexStats(stats), nil
 }
 
 func (db *DB) RebuildVectorIndexContext(ctx context.Context) error {
@@ -657,20 +634,7 @@ func (db *DB) VectorIndexNamespaceStats(namespace VectorNamespace) (VectorIndexS
 	if err != nil {
 		return VectorIndexStats{}, wrapError(err)
 	}
-	return VectorIndexStats{
-		LiveEntries:                stats.LiveEntries,
-		IndexEntries:               stats.IndexEntries,
-		Tombstones:                 stats.Tombstones,
-		TombstoneBytes:             stats.TombstoneBytes,
-		TombstoneBytesUntilRebuild: stats.TombstoneBytesUntilRebuild,
-		MutationDebt:               stats.MutationDebt,
-		RebuildThreshold:           stats.RebuildThreshold,
-		DebtUntilRebuild:           stats.DebtUntilRebuild,
-		EstimatedBuildLogicalBytes: stats.EstimatedBuildLogicalBytes,
-		ExactFallbacks:             stats.ExactFallbacks,
-		Rebuilds:                   stats.Rebuilds,
-		RebuildNanoseconds:         stats.RebuildNanoseconds,
-	}, nil
+	return toVectorIndexStats(stats), nil
 }
 
 // Commit makes the transaction inactive, whether it succeeds or fails.
@@ -777,11 +741,6 @@ func (tx *Tx) BatchInsertVectors(label string, vectors [][]float32) ([]uint64, e
 	}
 	ids, err := tx.inner.BatchInsertVectors(label, vectors)
 	return ids, wrapError(err)
-}
-
-// Deprecated: use BatchInsertVectors. Earliest removal is v0.6.0.
-func (tx *Tx) BatchInsert(label string, vectors [][]float32) ([]uint64, error) {
-	return tx.BatchInsertVectors(label, vectors)
 }
 
 func (tx *Tx) FTSIndex(nodeID uint64, text string) error {

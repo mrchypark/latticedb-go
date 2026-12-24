@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/mrchypark/latticedb-go/internal/pagestore"
-	"github.com/mrchypark/latticedb-go/internal/search"
 )
 
 const (
@@ -756,46 +755,6 @@ func (page *PageGraph) changeFTSTermDocuments(ctx context.Context, index, term s
 		return err
 	}
 	return page.Tx.Put(pageFTSTerms, key, encoded)
-}
-
-// RebuildManualFTSIndexes explicitly reconstructs the standard and Porter
-// postings from legacy FTS records, then marks both indexes complete.
-func (page *PageGraph) RebuildManualFTSIndexes(ctx context.Context) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	for _, name := range []string{PageFTSManualStandard, PageFTSManualPorter} {
-		if err := page.DropFTSIndex(ctx, name); err != nil {
-			return err
-		}
-	}
-	err := page.Tx.Scan(ctx, "fts", nil, nil, func(key, value []byte) error {
-		if len(key) != 8 {
-			return errors.New("invalid FTS page key")
-		}
-		id := binary.BigEndian.Uint64(key)
-		record, err := page.decodeFTS(id, value)
-		if err != nil {
-			return err
-		}
-		if err := page.ReplaceFTSDocument(ctx, PageFTSManualStandard, id, record.Tokens); err != nil {
-			return err
-		}
-		tokens, err := search.AnalyzeEnglishPorterContextWithLimit(ctx, record.Text, page.recordLimit())
-		if err != nil {
-			return err
-		}
-		return page.ReplaceFTSDocument(ctx, PageFTSManualPorter, id, tokens)
-	})
-	if err != nil {
-		return err
-	}
-	for _, name := range []string{PageFTSManualStandard, PageFTSManualPorter} {
-		if err := page.SetFTSIndexReadyContext(ctx, name, true); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func (stats PageFTSStats) AverageLength() float64 {

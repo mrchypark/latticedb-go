@@ -1166,6 +1166,9 @@ func (walk *valueWalk) enter(value reflect.Value, count int) error {
 	if visit.ptr == 0 {
 		return nil
 	}
+	if walk.active == nil {
+		walk.active = make(map[valueVisit]struct{})
+	}
 	if _, ok := walk.active[visit]; ok {
 		return ErrValueCycle
 	}
@@ -1325,10 +1328,7 @@ func FlatDatabaseFiles(path string) DatabaseFiles {
 
 func stateFilePath(dbPath string) string { return DirectoryDatabaseFiles(dbPath).State }
 func walFilePath(dbPath string) string   { return DirectoryDatabaseFiles(dbPath).WAL }
-func walBaseFilePath(dbPath string) string {
-	return DirectoryDatabaseFiles(dbPath).WALBase
-}
-func idsFilePath(dbPath string) string { return DirectoryDatabaseFiles(dbPath).IDs }
+func idsFilePath(dbPath string) string   { return DirectoryDatabaseFiles(dbPath).IDs }
 
 func encodePropertyMap(in map[string]any) (map[string]persistedValue, error) {
 	if len(in) == 0 {

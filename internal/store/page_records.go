@@ -73,12 +73,10 @@ func encodePageNodeBounded(node *NodeRecord, maxBytes uint64) ([]byte, error) {
 	if err := ValidateCreateLabels(node.Labels); err != nil {
 		return nil, err
 	}
-	properties, err := encodePropertyStorage(node.Properties)
-	if err != nil {
-		return nil, err
-	}
 	return encodePageRecordBounded(pageNodeRecord, maxBytes, func(e *binaryEncoder) {
-		e.node(persistedNode{ID: node.ID, Labels: node.Labels, Properties: properties})
+		e.u(node.ID)
+		e.strings(node.Labels)
+		e.nativeProperties(node.Properties, 0)
 	})
 }
 
@@ -133,12 +131,12 @@ func encodePageEdgeBounded(edge *EdgeRecord, maxBytes uint64) ([]byte, error) {
 	if err := ValidateEdgeType(edge.Type); err != nil {
 		return nil, err
 	}
-	properties, err := encodePropertyStorage(edge.Properties)
-	if err != nil {
-		return nil, err
-	}
 	return encodePageRecordBounded(pageEdgeRecord, maxBytes, func(e *binaryEncoder) {
-		e.edge(persistedEdge{ID: edge.ID, SourceID: edge.SourceID, TargetID: edge.TargetID, Type: edge.Type, Properties: properties})
+		e.u(edge.ID)
+		e.u(edge.SourceID)
+		e.u(edge.TargetID)
+		e.str(edge.Type)
+		e.nativeProperties(edge.Properties, 0)
 	})
 }
 

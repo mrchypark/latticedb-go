@@ -20,7 +20,7 @@ func TestGraphAndBatchInsertPublicAPI(t *testing.T) {
 			return err
 		}
 		source = ids[0]
-		ids, err = tx.BatchInsert("Person", [][]float32{{0, 1}})
+		ids, err = tx.BatchInsertVectors("Person", [][]float32{{0, 1}})
 		if err != nil {
 			return err
 		}

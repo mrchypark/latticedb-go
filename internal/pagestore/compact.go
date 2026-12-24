@@ -77,17 +77,21 @@ func (db *DB) compact(ctx context.Context, rename func(string, string) error) er
 		}
 		publicationErr = e
 	}
-	reopened, openErr := bolt.Open(db.path, 0o600, options)
+	initialMmap := mappedHeadroom(db.path, false)
+	reopened, mapped, openErr := openBoltWithMmapFallback(db.path, Options{PageSize: options.PageSize}, initialMmap, bolt.Open)
 	if openErr != nil {
 		db.closed = true
 		return errors.Join(publicationErr, openErr)
 	}
+	reopened.AllocSize = 0
 	db.db = reopened
 	db.cache.clear()
 	db.mapSize, err = mappedCapacity(db.path)
 	if err != nil {
 		db.closed = true
 		_ = reopened.Close()
+	} else if db.mapSize < mapped {
+		db.mapSize = mapped
 	}
 	return errors.Join(publicationErr, err)
 }

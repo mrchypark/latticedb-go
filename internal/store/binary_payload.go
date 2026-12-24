@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"reflect"
 	"slices"
 	"unicode/utf8"
 )
@@ -224,6 +225,240 @@ func (e *binaryEncoder) value(value persistedValue, depth int) {
 		e.properties(value.Map, depth+1)
 	default:
 		e.err = fmt.Errorf("unsupported binary property kind %q", value.Kind)
+	}
+}
+
+func (e *binaryEncoder) nativeProperties(props Properties, depth int) {
+	walk := &valueWalk{}
+	e.nativePropertiesWalk(props, depth, walk)
+}
+
+func (e *binaryEncoder) nativePropertiesWalk(props Properties, depth int, walk *valueWalk) {
+	e.admitDecoded(uint64(len(props.entries)), 208)
+	if e.err != nil {
+		return
+	}
+	if depth > maxValueDepth {
+		e.err = fmt.Errorf("%w: property nesting", ErrValueLimit)
+		return
+	}
+	if err := walk.add(len(props.entries)); err != nil {
+		e.err = err
+		return
+	}
+	e.u(uint64(len(props.entries)) + 1)
+	for _, entry := range props.entries {
+		if err := ValidatePropertyKey(entry.key); err != nil {
+			e.err = err
+			return
+		}
+		if err := walk.addBytes(len(entry.key)); err != nil {
+			e.err = err
+			return
+		}
+		e.str(entry.key)
+		e.nativeValueWalk(entry.value.raw, depth, walk)
+		if e.err != nil {
+			return
+		}
+	}
+}
+
+func (e *binaryEncoder) nativeMapWalk(values map[string]any, depth int, walk *valueWalk) {
+	e.admitDecoded(uint64(len(values)), 208)
+	if e.err != nil {
+		return
+	}
+	if depth > maxBinaryValueDepth {
+		e.err = fmt.Errorf("%w: property nesting", ErrValueLimit)
+		return
+	}
+	if values != nil {
+		rv := reflect.ValueOf(values)
+		if err := walk.enter(rv, len(values)); err != nil {
+			e.err = err
+			return
+		}
+		defer walk.leave(rv)
+	}
+	e.u(uint64(len(values)) + 1)
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		if err := ValidatePropertyKey(key); err != nil {
+			e.err = err
+			return
+		}
+		if err := walk.addBytes(len(key)); err != nil {
+			e.err = err
+			return
+		}
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	for _, key := range keys {
+		e.str(key)
+		e.nativeValueWalk(values[key], depth, walk)
+		if e.err != nil {
+			return
+		}
+	}
+}
+
+func (e *binaryEncoder) nativeValueWalk(raw any, depth int, walk *valueWalk) {
+	if e.err != nil {
+		return
+	}
+	if depth > maxValueDepth {
+		e.err = fmt.Errorf("%w: property nesting", ErrValueLimit)
+		return
+	}
+	switch v := raw.(type) {
+	case nil:
+		e.tag(binaryNullValue)
+	case bool:
+		e.tag(binaryBoolValue)
+		if v {
+			e.tag(1)
+		} else {
+			e.tag(0)
+		}
+	case int:
+		e.tag(binaryIntValue)
+		e.i(int64(v))
+	case int8:
+		e.tag(binaryIntValue)
+		e.i(int64(v))
+	case int16:
+		e.tag(binaryIntValue)
+		e.i(int64(v))
+	case int32:
+		e.tag(binaryIntValue)
+		e.i(int64(v))
+	case int64:
+		e.tag(binaryIntValue)
+		e.i(v)
+	case uint:
+		if uint64(v) > math.MaxInt64 {
+			e.err = fmt.Errorf("uint value %d overflows int64", v)
+			return
+		}
+		e.tag(binaryIntValue)
+		e.i(int64(v))
+	case uint8:
+		e.tag(binaryIntValue)
+		e.i(int64(v))
+	case uint16:
+		e.tag(binaryIntValue)
+		e.i(int64(v))
+	case uint32:
+		e.tag(binaryIntValue)
+		e.i(int64(v))
+	case uint64:
+		if v > math.MaxInt64 {
+			e.err = fmt.Errorf("uint64 value %d overflows int64", v)
+			return
+		}
+		e.tag(binaryIntValue)
+		e.i(int64(v))
+	case float32:
+		f := float64(v)
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			e.err = errors.New("non-finite binary property")
+			return
+		}
+		e.tag(binaryFloatValue)
+		binary.BigEndian.PutUint64(e.scratch[:8], math.Float64bits(f))
+		e.write(e.scratch[:8])
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			e.err = errors.New("non-finite binary property")
+			return
+		}
+		e.tag(binaryFloatValue)
+		binary.BigEndian.PutUint64(e.scratch[:8], math.Float64bits(v))
+		e.write(e.scratch[:8])
+	case string:
+		if !utf8.ValidString(v) {
+			e.err = errors.New("invalid UTF-8 in property string")
+			return
+		}
+		if err := walk.addBytes(len(v)); err != nil {
+			e.err = err
+			return
+		}
+		e.tag(binaryStringValue)
+		e.str(v)
+	case []byte:
+		if err := walk.addBytes(len(v)); err != nil {
+			e.err = err
+			return
+		}
+		e.tag(binaryBytesValue)
+		if len(v) == 0 {
+			e.u(0)
+			return
+		}
+		e.bytes(v)
+	case []float32:
+		if len(v) > maxValueBytes/4 {
+			e.err = fmt.Errorf("%w: byte count exceeds %d", ErrValueLimit, maxValueBytes)
+			return
+		}
+		if err := walk.addBytes(len(v) * 4); err != nil {
+			e.err = err
+			return
+		}
+		e.admitDecoded(uint64(len(v)), 4)
+		e.tag(binaryVectorValue)
+		if len(v) == 0 {
+			e.u(0)
+			return
+		}
+		e.u(uint64(len(v)) + 1)
+		for _, item := range v {
+			if math.IsNaN(float64(item)) || math.IsInf(float64(item), 0) {
+				e.err = errors.New("non-finite binary vector")
+				return
+			}
+			binary.BigEndian.PutUint32(e.scratch[:4], math.Float32bits(item))
+			e.write(e.scratch[:4])
+			if e.err != nil {
+				return
+			}
+		}
+	case []any:
+		e.admitDecoded(uint64(len(v)), 136)
+		e.tag(binaryListValue)
+		if len(v) != 0 {
+			rv := reflect.ValueOf(v)
+			if err := walk.enter(rv, len(v)); err != nil {
+				e.err = err
+				return
+			}
+			defer walk.leave(rv)
+		}
+		e.u(uint64(len(v)) + 1)
+		for _, item := range v {
+			e.nativeValueWalk(item, depth+1, walk)
+			if e.err != nil {
+				return
+			}
+		}
+	case map[string]any:
+		e.tag(binaryMapValue)
+		e.nativeMapWalk(v, depth+1, walk)
+	default:
+		normalized, err := normalizeValue(raw, depth, walk)
+		if err != nil {
+			e.err = err
+			return
+		}
+		pv, err := encodeValue(normalized)
+		if err != nil {
+			e.err = err
+			return
+		}
+		e.value(pv, depth)
 	}
 }
 

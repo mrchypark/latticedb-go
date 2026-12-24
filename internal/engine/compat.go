@@ -106,10 +106,6 @@ func (tx *Tx) QueryContext(ctx context.Context, query string, params map[string]
 	return result, nil
 }
 
-func hasGraphChanges(changes *txChanges) bool {
-	return changes != nil && (len(changes.upsertNodes) != 0 || len(changes.deleteNodes) != 0 || len(changes.upsertEdges) != 0 || len(changes.deleteEdges) != 0 || len(changes.upsertFTS) != 0 || len(changes.deleteFTS) != 0)
-}
-
 func mergeStatementChanges(ctx context.Context, tx *Tx, final *store.GraphState, changes *txChanges) error {
 	type existence struct {
 		final    bool
