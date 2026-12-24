@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"errors"
-	"time"
 
 	"github.com/mrchypark/latticedb-go/internal/store"
 )
@@ -244,14 +243,8 @@ func (db *DB) CheckpointContext(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	for !db.writeMu.TryLock() {
-		timer := time.NewTimer(time.Millisecond)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
-		case <-timer.C:
-		}
+	if err := db.writeMu.LockContext(ctx); err != nil {
+		return err
 	}
 	defer func() {
 		db.writeMu.Unlock()

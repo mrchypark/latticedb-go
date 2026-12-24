@@ -75,6 +75,18 @@ func (tx *Tx) GetBoundedWithCharge(bucket string, key []byte, maxBytes uint64, c
 	if err := tx.check(); err != nil {
 		return nil, err
 	}
+	var ck recordCacheKey
+	useCache := !tx.writable && tx.db.cache.limit != 0
+	if useCache {
+		ck = recordCacheKey{generation: tx.tx.ID(), bucket: bucket, key: string(key)}
+		cached, hit, err := tx.db.cache.getBounded(ck, maxBytes, charge)
+		if err != nil {
+			return nil, err
+		}
+		if hit {
+			return cached, nil
+		}
+	}
 	value, found := tx.getLocked(bucket, key)
 	if !found {
 		return nil, nil
@@ -87,12 +99,7 @@ func (tx *Tx) GetBoundedWithCharge(bucket string, key []byte, maxBytes uint64, c
 			return nil, err
 		}
 	}
-	var ck recordCacheKey
-	if !tx.writable && tx.db.cache.limit != 0 {
-		ck = recordCacheKey{generation: tx.tx.ID(), bucket: bucket, key: string(key)}
-		if cached, ok := tx.db.cache.get(ck); ok {
-			return cached, nil
-		}
+	if useCache {
 		tx.db.cache.put(ck, value)
 	}
 	return bytes.Clone(value), nil

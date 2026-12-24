@@ -591,18 +591,6 @@ func persistedDeltaWork(delta persistedDelta) uint64 {
 	return work
 }
 
-func loadWALBaseSnapshotContext(ctx context.Context, dbPath string, maxCanonicalBytes uint64) (*persistedState, error) {
-	return loadWALBaseSnapshotFilesContext(ctx, DirectoryDatabaseFiles(dbPath), maxCanonicalBytes)
-}
-
-func loadWALBaseSnapshotFilesContext(ctx context.Context, files DatabaseFiles, maxCanonicalBytes uint64) (*persistedState, error) {
-	return loadWALBaseSnapshotFilesContextWithRecoveryBudget(ctx, files, maxCanonicalBytes, &recoveryBudget{})
-}
-
-func loadWALBaseSnapshotFilesContextWithRecoveryBudget(ctx context.Context, files DatabaseFiles, maxCanonicalBytes uint64, budget *recoveryBudget) (*persistedState, error) {
-	return loadWALBaseSnapshotFilesContextWithBaseAndRecoveryBudget(ctx, files, maxCanonicalBytes, nil, budget)
-}
-
 func loadWALBaseSnapshotFilesContextWithBaseAndRecoveryBudget(ctx context.Context, files DatabaseFiles, maxCanonicalBytes uint64, base *persistedState, budget *recoveryBudget) (*persistedState, error) {
 	file, err := os.Open(files.WALBase)
 	if err != nil {
@@ -1959,10 +1947,6 @@ func loadCheckpointSnapshot(dbPath string) (*persistedState, error) {
 	return loadCheckpointSnapshotFilesContext(context.Background(), DirectoryDatabaseFiles(dbPath), maxStateFileBytes)
 }
 
-func loadCheckpointSnapshotContext(ctx context.Context, dbPath string, maxCanonicalBytes uint64) (*persistedState, error) {
-	return loadCheckpointSnapshotFilesContext(ctx, DirectoryDatabaseFiles(dbPath), maxCanonicalBytes)
-}
-
 func loadCheckpointSnapshotFilesContext(ctx context.Context, files DatabaseFiles, maxCanonicalBytes uint64) (*persistedState, error) {
 	return loadCheckpointSnapshotFilesContextWithRecoveryBudget(ctx, files, maxCanonicalBytes, &recoveryBudget{})
 }
@@ -2034,14 +2018,6 @@ func loadCheckpointSnapshotFilesContextWithRecoveryBudget(ctx context.Context, f
 		return nil, errors.New("state envelope metadata mismatch")
 	}
 	return &snapshot, nil
-}
-
-func loadBinaryCheckpoint(file *os.File) (*persistedState, error) {
-	return loadBinaryCheckpointContext(context.Background(), file, maxStateFileBytes)
-}
-
-func loadBinaryCheckpointContext(ctx context.Context, file *os.File, maxCanonicalBytes uint64) (*persistedState, error) {
-	return loadBinaryCheckpointContextWithRecoveryBudget(ctx, file, maxCanonicalBytes, &recoveryBudget{})
 }
 
 func loadBinaryCheckpointContextWithRecoveryBudget(ctx context.Context, file *os.File, maxCanonicalBytes uint64, budget *recoveryBudget) (*persistedState, error) {
@@ -2154,14 +2130,6 @@ func validStateHeader(header []byte) bool {
 
 func loadLatestWALSnapshot(dbPath string) (*persistedState, error) {
 	return loadLatestWALSnapshotFilesContext(context.Background(), DirectoryDatabaseFiles(dbPath), maxWALFrameBytes)
-}
-
-func loadLatestWALSnapshotContext(ctx context.Context, dbPath string, maxCanonicalBytes uint64) (*persistedState, error) {
-	return loadLatestWALSnapshotFilesContext(ctx, DirectoryDatabaseFiles(dbPath), maxCanonicalBytes)
-}
-
-func loadLatestWALSnapshotContextWithBase(ctx context.Context, dbPath string, maxCanonicalBytes uint64, base *persistedState) (*persistedState, error) {
-	return loadLatestWALSnapshotFilesContextWithBase(ctx, DirectoryDatabaseFiles(dbPath), maxCanonicalBytes, base)
 }
 
 func loadLatestWALSnapshotFilesContext(ctx context.Context, files DatabaseFiles, maxCanonicalBytes uint64) (*persistedState, error) {
@@ -3910,33 +3878,6 @@ func decodePersistedStateContext(ctx context.Context, snapshot persistedState, m
 	graph.SnapshotBytes = snapshotBytes
 	graph.DerivedIndexWork, graph.DerivedIndexLogicalBytes = budget.work, budget.bytes
 	return graph, nextNodeID, nextEdgeID, snapshot.CommitID, nil
-}
-
-func propertyIndexBudget(graph *GraphState) (uint64, uint64) {
-	var work, bytes uint64
-	for def := range graph.NodeProperties.Definitions() {
-		work, bytes = addSaturated(work, 1), addSaturated(bytes, uint64(len(def.Scope)+len(def.Property))+192)
-		for id := range graph.Labels.All(def.Scope) {
-			work = addSaturated(work, 1)
-			if value, ok := graph.Nodes.Get(id).Properties.Lookup(def.Property); ok {
-				v := estimateValueBytes(value)
-				work = addSaturated(work, max(uint64(1), v))
-				bytes = addSaturated(bytes, v+192)
-			}
-		}
-	}
-	for def := range graph.EdgeProperties.Definitions() {
-		work, bytes = addSaturated(work, 1), addSaturated(bytes, uint64(len(def.Scope)+len(def.Property))+192)
-		for id := range graph.EdgeTypes.All(def.Scope) {
-			work = addSaturated(work, 1)
-			if value, ok := graph.Edges.Get(id).Properties.Lookup(def.Property); ok {
-				v := estimateValueBytes(value)
-				work = addSaturated(work, max(uint64(1), v))
-				bytes = addSaturated(bytes, v+192)
-			}
-		}
-	}
-	return work, bytes
 }
 
 type contextReader struct {

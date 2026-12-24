@@ -74,7 +74,6 @@ func txInactiveCalls() []txInactiveCall {
 		{"FindNodesByLabelProperty", func(tx *Tx) error { _, err := tx.FindNodesByLabelProperty("Label", "key", "value", 1); return err }},
 		{"SetVector", func(tx *Tx) error { return tx.SetVector(1, "embedding", []float32{1}) }},
 		{"BatchInsertVectors", func(tx *Tx) error { _, err := tx.BatchInsertVectors("Label", [][]float32{{1}}); return err }},
-		{"BatchInsert", func(tx *Tx) error { _, err := tx.BatchInsert("Label", [][]float32{{1}}); return err }},
 		{"FTSIndex", func(tx *Tx) error { return tx.FTSIndex(1, "text") }},
 		{"FTSIndexContext", func(tx *Tx) error { return tx.FTSIndexContext(context.Background(), 1, "text") }},
 		{"PublishStream", func(tx *Tx) error { return tx.PublishStream("stream", "event", nil) }},

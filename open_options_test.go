@@ -12,9 +12,6 @@ func TestOpenOptionsUnsupportedRequests(t *testing.T) {
 		opts OpenOptions
 		want string
 	}{
-		{name: "disable WAL", opts: OpenOptions{DisableWAL: true}, want: "disabling WAL"},
-		{name: "enable WAL", opts: OpenOptions{EnableWAL: true}, want: "EnableWAL"},
-		{name: "adjacency cache", opts: OpenOptions{EnableAdjacencyCache: true}, want: "EnableAdjacencyCache"},
 		{name: "page size", opts: OpenOptions{PageSize: 1}, want: "PageSize"},
 	}
 	for _, test := range tests {

@@ -15,8 +15,8 @@ import (
 	"testing"
 )
 
-// Re-audited after adding cached posting-hash metadata to compiled edge patterns.
-const auditedCypherParserDigest = "ec13f84dafca51bcdfbf231921efd468a9ed9c49b5abd6ee901caaeec51e88e5"
+// Re-audited after removing unreachable parser helpers and guarding ORDER BY budget release.
+const auditedCypherParserDigest = "663db5ceb0204647fb3b7317e8a1ead278bc899e7578a801d41de3f1752c9cb7"
 
 func TestSupportedCypherGrammarContract(t *testing.T) {
 	grammar, err := os.ReadFile(filepath.Join("testdata", "query_grammar.ebnf"))

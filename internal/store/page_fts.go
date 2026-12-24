@@ -43,11 +43,11 @@ func (page *PageGraph) PutFTSContext(ctx context.Context, id uint64, record *FTS
 		}
 		return page.Tx.Delete("fts", pageID(id))
 	}
-	node, err := page.GetNode(id)
+	exists, err := page.Tx.Has(pageNodes, pageID(id))
 	if err != nil {
 		return err
 	}
-	if node == nil {
+	if !exists {
 		return errors.New("FTS node is missing")
 	}
 	if err := ValidateFTSText(record.Text); err != nil {
@@ -84,7 +84,7 @@ func (page *PageGraph) PutFTSContext(ctx context.Context, id uint64, record *FTS
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := page.indexManualFTSDocument(ctx, id, record); err != nil {
+	if err := page.indexManualFTSDocumentWithTokens(ctx, id, record, tokens); err != nil {
 		return err
 	}
 	if old == nil {
@@ -96,6 +96,10 @@ func (page *PageGraph) PutFTSContext(ctx context.Context, id uint64, record *FTS
 }
 
 func (page *PageGraph) indexManualFTSDocument(ctx context.Context, id uint64, record *FTSRecord) error {
+	return page.indexManualFTSDocumentWithTokens(ctx, id, record, nil)
+}
+
+func (page *PageGraph) indexManualFTSDocumentWithTokens(ctx context.Context, id uint64, record *FTSRecord, precomputed []string) error {
 	for _, index := range []struct {
 		name   string
 		tokens []string
@@ -107,6 +111,9 @@ func (page *PageGraph) indexManualFTSDocument(ctx context.Context, id uint64, re
 			continue
 		}
 		tokens := record.Tokens
+		if precomputed != nil {
+			tokens = precomputed
+		}
 		if index.name == PageFTSManualPorter {
 			budget := FTSMaintenanceBudgetFromContext(ctx)
 			limit := page.recordLimit()
@@ -342,6 +349,14 @@ func (graph *GraphState) FTSCount() (uint64, error) {
 }
 
 func (graph *GraphState) FTSCountContext(ctx context.Context) (uint64, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+	}
+	if graph.PageBase != nil && graph.FTS.Len() == 0 && graph.DeletedFTS.Len() == 0 && graph.DeletedNodes.Len() == 0 {
+		return graph.PageBase.count("fts")
+	}
 	var count uint64
 	err := graph.VisitFTS(ctx, func(uint64, *FTSRecord) error { count++; return nil })
 	return count, err

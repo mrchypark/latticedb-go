@@ -221,6 +221,79 @@ type FTSSearchResult struct {
 	Score  float32
 }
 
+// writeLock is a zero-value-ready mutex supporting context-cancellable acquisition
+// without 1ms timer polling.
+type writeLock struct {
+	mu     sync.Mutex
+	locked bool
+	ch     chan struct{}
+}
+
+func (w *writeLock) TryLock() bool {
+	w.mu.Lock()
+	if w.locked {
+		w.mu.Unlock()
+		return false
+	}
+	w.locked = true
+	w.mu.Unlock()
+	return true
+}
+
+func (w *writeLock) waitChan() <-chan struct{} {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.locked {
+		return nil
+	}
+	if w.ch == nil {
+		w.ch = make(chan struct{})
+	}
+	return w.ch
+}
+
+func (w *writeLock) Lock() {
+	for !w.TryLock() {
+		if ch := w.waitChan(); ch != nil {
+			<-ch
+		}
+	}
+}
+
+func (w *writeLock) LockContext(ctx context.Context) error {
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if w.TryLock() {
+			return nil
+		}
+		ch := w.waitChan()
+		if ch == nil {
+			continue
+		}
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+func (w *writeLock) Unlock() {
+	w.mu.Lock()
+	if !w.locked {
+		w.mu.Unlock()
+		panic("unlock of unlocked writeLock")
+	}
+	w.locked = false
+	if w.ch != nil {
+		close(w.ch)
+		w.ch = nil
+	}
+	w.mu.Unlock()
+}
+
 type DB struct {
 	memory                            bool
 	pageCleanupErr                    error
@@ -233,7 +306,7 @@ type DB struct {
 	batchRunning                      bool
 	batchTimer                        *time.Timer
 	mu                                sync.RWMutex
-	writeMu                           sync.Mutex
+	writeMu                           writeLock
 	cacheMu                           sync.RWMutex
 	path                              string
 	files                             store.DatabaseFiles
@@ -870,21 +943,21 @@ func (db *DB) clearAdjacencyCompactor() {
 func (db *DB) nextAdjacencyCandidate(graph *store.GraphState) (adjacencyCandidate, bool) {
 	db.mu.Lock()
 	defer db.mu.Unlock()
-	for len(db.adjacencyMaintenanceQueue) != 0 {
-		candidate := db.adjacencyMaintenanceQueue[0]
-		db.adjacencyMaintenanceQueue = db.adjacencyMaintenanceQueue[1:]
-		delete(db.adjacencyMaintenanceQueued, candidate)
-		if len(db.adjacencyMaintenanceQueue) == 0 {
-			db.adjacencyMaintenanceQueue = nil
-			db.adjacencyMaintenanceQueued = nil
-		}
-		if graph != db.graph {
-			db.enqueueAdjacencyCandidateLocked(candidate)
-			return adjacencyCandidate{}, false
-		}
-		return candidate, true
+	if len(db.adjacencyMaintenanceQueue) == 0 {
+		return adjacencyCandidate{}, false
 	}
-	return adjacencyCandidate{}, false
+	candidate := db.adjacencyMaintenanceQueue[0]
+	db.adjacencyMaintenanceQueue = db.adjacencyMaintenanceQueue[1:]
+	delete(db.adjacencyMaintenanceQueued, candidate)
+	if len(db.adjacencyMaintenanceQueue) == 0 {
+		db.adjacencyMaintenanceQueue = nil
+		db.adjacencyMaintenanceQueued = nil
+	}
+	if graph != db.graph {
+		db.enqueueAdjacencyCandidateLocked(candidate)
+		return adjacencyCandidate{}, false
+	}
+	return candidate, true
 }
 
 func (db *DB) enqueueAdjacencyCandidatesLocked(graph, base *store.GraphState, delta store.GraphDelta) bool {
@@ -975,14 +1048,8 @@ func (db *DB) CloseContext(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	for !db.writeMu.TryLock() {
-		timer := time.NewTimer(time.Millisecond)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
-		case <-timer.C:
-		}
+	if err := db.writeMu.LockContext(ctx); err != nil {
+		return err
 	}
 	defer func() {
 		db.writeMu.Unlock()
@@ -1039,7 +1106,11 @@ func (db *DB) closeWithWriterHeld() error {
 	}
 
 	if db.pages != nil {
-		err := errors.Join(db.pageCleanupErr, db.graph.PageBase.Tx.Rollback())
+		var rollbackErr error
+		if db.graph != nil && db.graph.PageBase != nil && db.graph.PageBase.Tx != nil {
+			rollbackErr = db.graph.PageBase.Tx.Rollback()
+		}
+		err := errors.Join(db.pageCleanupErr, rollbackErr)
 		err = errors.Join(err, db.pages.Close(), db.backupArchive.close(), db.pathLock.close())
 		if db.pageTemporary != "" {
 			err = errors.Join(err, os.RemoveAll(db.pageTemporary))
@@ -1321,10 +1392,15 @@ func (lease *GenerationLease) Release() {
 	}
 	db := lease.db
 	db.mu.Lock()
-	defer db.mu.Unlock()
-	if lease.released {
+	lease.releaseLocked()
+	db.mu.Unlock()
+}
+
+func (lease *GenerationLease) releaseLocked() {
+	if lease == nil || lease.db == nil || lease.released {
 		return
 	}
+	db := lease.db
 	lease.released = true
 	delete(db.activeLeases, lease)
 	retention := db.generationLeases[lease.graph]
@@ -1392,17 +1468,11 @@ func (db *DB) BeginWriteContext(ctx context.Context) (*Tx, error) {
 		return nil, err
 	}
 	var waitID uint64
-	for !db.writeMu.TryLock() {
-		if waitID == 0 {
-			waitID = db.beginWriterWait()
-		}
-		timer := time.NewTimer(time.Millisecond)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
+	if !db.writeMu.TryLock() {
+		waitID = db.beginWriterWait()
+		if err := db.writeMu.LockContext(ctx); err != nil {
 			db.finishWriterWait(waitID)
-			return nil, ctx.Err()
-		case <-timer.C:
+			return nil, err
 		}
 	}
 	db.finishWriterWait(waitID)
@@ -1981,17 +2051,6 @@ func saturatingMul(left, right uint64) uint64 {
 	return left * right
 }
 
-func recordMatchesAnyToken(tokens, terms []string, maxDistance, minTermLength uint32) bool {
-	for _, token := range tokens {
-		for _, term := range terms {
-			if search.FuzzyTokenMatch(term, token, maxDistance, minTermLength) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 func recordMatchesAnyTokenBudget(tokens, terms []string, maxDistance, minTermLength uint32, budget *directSearchBudget) (bool, error) {
 	for _, token := range tokens {
 		for _, term := range terms {
@@ -2002,16 +2061,6 @@ func recordMatchesAnyTokenBudget(tokens, terms []string, maxDistance, minTermLen
 		}
 	}
 	return false, nil
-}
-
-func firstMatchingToken(tokens, terms []string, maxDistance, minTermLength uint32) string {
-	first := ""
-	for _, token := range tokens {
-		if recordMatchesAnyToken([]string{token}, terms, maxDistance, minTermLength) && (first == "" || token < first) {
-			first = token
-		}
-	}
-	return first
 }
 
 func firstMatchingTokenBudget(tokens, terms []string, maxDistance, minTermLength uint32, budget *directSearchBudget) (string, error) {
@@ -2026,29 +2075,6 @@ func firstMatchingTokenBudget(tokens, terms []string, maxDistance, minTermLength
 		}
 	}
 	return first, nil
-}
-
-func ftsScoreWork(tokens, terms []string, maxDistance uint32) uint64 {
-	var work uint64
-	for _, token := range tokens {
-		for _, term := range terms {
-			var delta uint64
-			if maxDistance == 0 {
-				delta = uint64(max(1, min(len(token), len(term))))
-			} else {
-				left, right := uint64(len(token)), uint64(len(term))
-				if left != 0 && right > ^uint64(0)/left {
-					return ^uint64(0)
-				}
-				delta = max(uint64(1), left*right)
-			}
-			if delta > ^uint64(0)-work {
-				return ^uint64(0)
-			}
-			work += delta
-		}
-	}
-	return work
 }
 
 func ftsExactScore(budget *directSearchBudget, tokens, terms []string, priorTerms int) (float32, bool, error) {
@@ -2551,6 +2577,12 @@ func (db *DB) VectorIndexStats() (VectorIndexStats, error) {
 	if db.closed {
 		return VectorIndexStats{}, ErrDatabaseClosed
 	}
+	if db.recoveryRequired {
+		return VectorIndexStats{}, ErrRecoveryRequired
+	}
+	if db.graph == nil {
+		return VectorIndexStats{}, ErrDatabaseClosed
+	}
 	return vectorIndexStats(db.graph, db.vectorExactFallbacks.Load(), db.vectorRebuilds.Load(), db.vectorRebuildNanos.Load())
 }
 
@@ -2558,6 +2590,12 @@ func (db *DB) VectorIndexNamespaceStats(namespace VectorNamespace) (VectorIndexS
 	db.mu.RLock()
 	defer db.mu.RUnlock()
 	if db.closed {
+		return VectorIndexStats{}, ErrDatabaseClosed
+	}
+	if db.recoveryRequired {
+		return VectorIndexStats{}, ErrRecoveryRequired
+	}
+	if db.graph == nil {
 		return VectorIndexStats{}, ErrDatabaseClosed
 	}
 	resolved, err := resolveVectorNamespace(db.graph, &namespace)
@@ -2622,6 +2660,14 @@ func (db *DB) RebuildVectorIndexNamespaceContext(ctx context.Context, namespace 
 	}
 	db.mu.RLock()
 	if db.closed {
+		db.mu.RUnlock()
+		return ErrDatabaseClosed
+	}
+	if db.recoveryRequired {
+		db.mu.RUnlock()
+		return ErrRecoveryRequired
+	}
+	if db.graph == nil {
 		db.mu.RUnlock()
 		return ErrDatabaseClosed
 	}
@@ -3296,13 +3342,13 @@ func (tx *Tx) finish() *DB {
 	db := tx.db
 	db.mu.Lock()
 	delete(db.activeTransactions, tx)
-	db.mu.Unlock()
 	if tx.generationLease != nil {
-		tx.generationLease.Release()
+		tx.generationLease.releaseLocked()
 		*tx.generationLease = GenerationLease{}
 		txGenerationLeasePool.Put(tx.generationLease)
 		tx.generationLease = nil
 	}
+	db.mu.Unlock()
 	tx.graph, tx.base, tx.changes = nil, nil, nil
 	db.activeTx.Add(-1)
 	requestCheckpoint := tx.writeLocked && (db.checkpointNeeded.Load() || db.adjacencyMaintenanceNeeded.Load())

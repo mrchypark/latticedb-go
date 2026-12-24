@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/mrchypark/latticedb-go/internal/pagestore"
 	"github.com/mrchypark/latticedb-go/internal/store"
@@ -17,33 +16,36 @@ func (db *DB) rebuildPageVectorTargetContext(ctx context.Context, namespace *Vec
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	for !db.writeMu.TryLock() {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(time.Millisecond):
-		}
+	if err := db.writeMu.LockContext(ctx); err != nil {
+		return err
 	}
 	defer db.writeMu.Unlock()
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.mu.RLock()
 	if db.closed {
+		db.mu.RUnlock()
 		return ErrDatabaseClosed
 	}
 	if db.readOnly {
+		db.mu.RUnlock()
 		return ErrReadOnly
 	}
 	if db.recoveryRequired {
+		db.mu.RUnlock()
 		return ErrRecoveryRequired
 	}
 	if !db.enableVector || db.disableVectorIndex {
+		db.mu.RUnlock()
 		return fmt.Errorf("%w: synchronous HNSW mode is not enabled", ErrUnsupportedOption)
 	}
 	old := db.graph
+	pages := db.pages
+	maxWork := db.vectorIndexBuildMaxWork
+	maxBytes := db.vectorIndexBuildMaxLogicalBytes
+	db.mu.RUnlock()
 	if old == nil || old.PageBase == nil {
 		return fmt.Errorf("%w: no page graph", ErrUnsupportedOption)
 	}
-	write, err := db.pages.Begin(true)
+	write, err := pages.Begin(true)
 	if err != nil {
 		return err
 	}
@@ -69,8 +71,8 @@ func (db *DB) rebuildPageVectorTargetContext(ctx context.Context, namespace *Vec
 	} else {
 		selectVector = func(n *store.NodeRecord) ([]float32, bool) { return selectedVector(view, n) }
 	}
-	budget := &directSearchBudget{ctx: ctx, maxWork: db.vectorIndexBuildMaxWork, maxBytes: db.vectorIndexBuildMaxLogicalBytes, annVisitedLimit: ^uint64(0)}
-	buildBudget, err := pageVectorBuildBudgetForCurrent(ctx, page, pageVectorBuildTargets(&build), db.vectorIndexBuildMaxLogicalBytes, budget)
+	budget := &directSearchBudget{ctx: ctx, maxWork: maxWork, maxBytes: maxBytes, annVisitedLimit: ^uint64(0)}
+	buildBudget, err := pageVectorBuildBudgetForCurrent(ctx, page, pageVectorBuildTargets(&build), maxBytes, budget)
 	if err != nil {
 		_ = write.Rollback()
 		return err
@@ -94,6 +96,16 @@ func (db *DB) rebuildPageVectorTargetContext(ctx context.Context, namespace *Vec
 			return err
 		}
 	}
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	if db.closed {
+		_ = write.Rollback()
+		return ErrDatabaseClosed
+	}
+	if db.recoveryRequired {
+		_ = write.Rollback()
+		return ErrRecoveryRequired
+	}
 	unpinned := db.generationLeases[old] == nil
 	if unpinned {
 		if err = old.PageBase.Tx.Rollback(); err != nil {
@@ -116,23 +128,33 @@ func (db *DB) rebuildPageVectorTargetContext(ctx context.Context, namespace *Vec
 					}
 				}
 				if reopenErr != nil {
+					db.graph = nil
 					db.recoveryRequired = true
 					return errors.Join(fmt.Errorf("%w: %w", ErrResourceLimit, err), reopenErr)
 				}
 			}
 			return fmt.Errorf("%w: %w", ErrResourceLimit, err)
 		}
+		if unpinned {
+			db.graph = nil
+		}
 		db.recoveryRequired = true
 		return errors.Join(ErrCommitOutcomeUnknown, err)
 	}
 	read, err := db.pages.Begin(false)
 	if err != nil {
+		if unpinned {
+			db.graph = nil
+		}
 		db.recoveryRequired = true
 		return errors.Join(ErrCommitOutcomeUnknown, err)
 	}
 	fresh, _, err := (&store.PageGraph{Tx: read}).LoadGraph(context.Background())
 	if err != nil {
 		_ = read.Rollback()
+		if unpinned {
+			db.graph = nil
+		}
 		db.recoveryRequired = true
 		return errors.Join(ErrCommitOutcomeUnknown, err)
 	}

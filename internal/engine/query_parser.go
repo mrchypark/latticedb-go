@@ -481,10 +481,6 @@ func parseMutationTerminals(plan *queryPlan, keyword, tail string) error {
 	return nil
 }
 
-func parseUnwindQuery(query string) (*queryPlan, error) {
-	return parseUnwindQueryPart(query, false)
-}
-
 // parseUnwindQueryPart parses an UNWIND part. When a WITH follows, the part may
 // end after its binding without a terminal clause.
 func parseUnwindQueryPart(query string, allowNoTerminal bool) (*queryPlan, error) {
@@ -1237,53 +1233,6 @@ func parseCreatePatterns(text string) ([]createPatternClause, error) {
 	return patterns, nil
 }
 
-func parseCreateNodeClause(text string) (*createNodeClause, error) {
-	body, err := trimEnclosed(text, '(', ')')
-	if err != nil {
-		return nil, err
-	}
-
-	props := map[string]valueExpr{}
-	propStart := findTopLevelRune(body, '{')
-	prefix := strings.TrimSpace(body)
-	if propStart >= 0 {
-		propEnd := findMatchingBrace(body, propStart, '{', '}')
-		if propEnd < 0 {
-			return nil, fmt.Errorf("unterminated CREATE property map in %q", text)
-		}
-		parsedProps, err := parsePropertyExprMap(body[propStart+1 : propEnd])
-		if err != nil {
-			return nil, err
-		}
-		props = parsedProps
-		if strings.TrimSpace(body[propEnd+1:]) != "" {
-			return nil, fmt.Errorf("unexpected text after CREATE node properties in %q", text)
-		}
-		prefix = strings.TrimSpace(body[:propStart])
-	}
-
-	segments := splitTopLevel(prefix, ':')
-	clause := &createNodeClause{Props: props}
-	if len(segments) > 0 {
-		first := strings.TrimSpace(segments[0])
-		if first != "" {
-			clause.Var, err = parseQueryIdentifier(first)
-			if err != nil {
-				return nil, fmt.Errorf("invalid binding %q", first)
-			}
-		}
-	}
-	for _, segment := range segments[1:] {
-		labelText := strings.TrimSpace(segment)
-		label, err := parseQueryIdentifier(labelText)
-		if err != nil {
-			return nil, fmt.Errorf("invalid label %q", labelText)
-		}
-		clause.Labels = append(clause.Labels, label)
-	}
-	return clause, nil
-}
-
 func parseDeleteClause(text string, detach bool) (*deleteClause, error) {
 	parts := splitTopLevel(text, ',')
 	vars := make([]string, 0, len(parts))
@@ -1618,7 +1567,9 @@ func (clause orderClause) eval(row queryRow, budget *queryBudget) (any, error) {
 		}
 		value, err := evalQueryExpr(clause.Expr, row, params, budget)
 		if budget != nil {
-			budget.releaseTemporary(uint64(budget.bytes) - initialBytes)
+			if cur := uint64(budget.bytes); cur > initialBytes {
+				budget.releaseTemporary(cur - initialBytes)
+			}
 		}
 		if err != nil {
 			return nil, err
@@ -1794,10 +1745,6 @@ func (plan *queryPlan) compareOrderedRows(left, right queryRow) int {
 		}
 	}
 	return compareRowBindings(left, right)
-}
-
-func (plan *queryPlan) compareOrderedQueryRows(left, right orderedQueryRow) int {
-	return cmp.Or(plan.compareOrderedRows(left.row, right.row), cmp.Compare(left.sequence, right.sequence))
 }
 
 func parseValueExpr(text string) (valueExpr, error) {

@@ -233,6 +233,7 @@ func (tx *Tx) commitOrderedPageItems(ctx context.Context, items []OrderedUpdateI
 		nextCatalog, err := logical.applyPageCommit(ctx, page, delta, c.baseCommitID+uint64(len(commits))+1)
 		db.mu.Unlock()
 		if err != nil || ctx.Err() != nil {
+			page.InvalidatePropertyIndexesCache()
 			if rollbackErr := sp.Rollback(); rollbackErr != nil {
 				return errors.Join(orderedSafeGroupCause(err), fmt.Errorf("rejection handler savepoint rollback: %w", orderedSafeGroupCause(rollbackErr)))
 			}
@@ -245,6 +246,7 @@ func (tx *Tx) commitOrderedPageItems(ctx context.Context, items []OrderedUpdateI
 			return fmt.Errorf("rejection handler application: %w", orderedSafeGroupCause(err))
 		}
 		if err = child.accept(ctx); err != nil {
+			page.InvalidatePropertyIndexesCache()
 			if rollbackErr := sp.Rollback(); rollbackErr != nil {
 				return errors.Join(orderedSafeGroupCause(err), fmt.Errorf("rejection handler savepoint rollback: %w", orderedSafeGroupCause(rollbackErr)))
 			}
@@ -360,6 +362,7 @@ func (tx *Tx) commitOrderedPageItems(ctx context.Context, items []OrderedUpdateI
 		db.mu.Unlock()
 		results[i].err = err
 		if err != nil || ctx.Err() != nil {
+			page.InvalidatePropertyIndexesCache()
 			rollbackErr := sp.Rollback()
 			child.reject()
 			if rollbackErr != nil {
@@ -381,6 +384,7 @@ func (tx *Tx) commitOrderedPageItems(ctx context.Context, items []OrderedUpdateI
 			return results, err
 		}
 		if err = child.accept(ctx); err != nil {
+			page.InvalidatePropertyIndexesCache()
 			_ = sp.Rollback()
 			child.reject()
 			return results, err

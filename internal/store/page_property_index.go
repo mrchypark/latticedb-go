@@ -67,7 +67,46 @@ func (graph *PageGraph) LoadPropertyIndexes(ctx context.Context, node bool) (Pro
 	return indexes, err
 }
 
+func (graph *PageGraph) loadPropertyIndexesCached(ctx context.Context, node bool) (PropertyIndexes, error) {
+	if node && graph.nodePropIndexesLoaded {
+		return graph.nodePropIndexes, nil
+	}
+	if !node && graph.edgePropIndexesLoaded {
+		return graph.edgePropIndexes, nil
+	}
+	indexes, err := graph.LoadPropertyIndexes(ctx, node)
+	if err != nil {
+		return PropertyIndexes{}, err
+	}
+	if node {
+		graph.nodePropIndexes = indexes
+		graph.nodePropIndexesLoaded = true
+	} else {
+		graph.edgePropIndexes = indexes
+		graph.edgePropIndexesLoaded = true
+	}
+	return indexes, nil
+}
+
+func (graph *PageGraph) invalidatePropertyIndexesCache(node bool) {
+	if node {
+		graph.nodePropIndexesLoaded = false
+		graph.nodePropIndexes = PropertyIndexes{}
+	} else {
+		graph.edgePropIndexesLoaded = false
+		graph.edgePropIndexes = PropertyIndexes{}
+	}
+}
+
+// InvalidatePropertyIndexesCache clears cached property index definitions after
+// a savepoint rollback that may have reverted index DDL.
+func (graph *PageGraph) InvalidatePropertyIndexesCache() {
+	graph.invalidatePropertyIndexesCache(true)
+	graph.invalidatePropertyIndexesCache(false)
+}
+
 func (graph *PageGraph) CreatePropertyIndex(ctx context.Context, node bool, definition PropertyIndexDefinition) error {
+	graph.invalidatePropertyIndexesCache(node)
 	indexes, err := graph.LoadPropertyIndexes(ctx, node)
 	if err != nil {
 		return err
@@ -109,6 +148,7 @@ func (graph *PageGraph) CreatePropertyIndex(ctx context.Context, node bool, defi
 }
 
 func (graph *PageGraph) DropPropertyIndex(ctx context.Context, node bool, definition PropertyIndexDefinition) error {
+	graph.invalidatePropertyIndexesCache(node)
 	definitionBucket, postingBucket := pagePropertyBuckets(node)
 	definitionKey := pagePropertyDefinitionHash(definition)
 	stored, err := graph.Tx.Get(definitionBucket, definitionKey)
@@ -150,7 +190,7 @@ func (graph *PageGraph) UpdateEdgePropertyIndexes(old, next *EdgeRecord) error {
 
 func (graph *PageGraph) updatePagePropertyIndexes(node bool, old, next any) error {
 	ctx := context.Background()
-	indexes, err := graph.LoadPropertyIndexes(ctx, node)
+	indexes, err := graph.loadPropertyIndexesCached(ctx, node)
 	if err != nil {
 		return err
 	}

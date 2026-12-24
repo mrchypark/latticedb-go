@@ -84,7 +84,7 @@ func BenchmarkVectorSearchDisk128D(b *testing.B) {
 func diskVectorDB(tb testing.TB, vectors [][]float32) (*DB, time.Duration, time.Duration, int64) {
 	tb.Helper()
 	path := filepath.Join(tb.TempDir(), "vectors.ltdb")
-	opts := OpenOptions{Create: true, EnableVectors: true, VectorDimensions: 128,
+	opts := OpenOptions{Create: true, EnableVector: true, VectorDimensions: 128,
 		VectorIndexMode: VectorIndexHNSWSynchronous, VectorM: 16, CacheSizeMB: 64,
 		VectorIndexBuildMaxWork: 1 << 40, VectorIndexBuildMaxLogicalBytes: 1 << 30,
 		DerivedIndexBuildMaxWork: 1 << 40, DerivedIndexBuildMaxLogicalBytes: 1 << 30}

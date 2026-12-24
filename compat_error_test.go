@@ -97,11 +97,11 @@ func TestCompatibilityClassifiesSyscallErrnoAsIO(t *testing.T) {
 
 func TestCompatibilityMethodsReturnStructuredErrors(t *testing.T) {
 	var latticeErr *Error
-	if _, err := Open(t.TempDir(), OpenOptions{Create: true, DisableWAL: true}); !errors.As(err, &latticeErr) || !errors.Is(err, ErrUnsupportedOption) {
-		t.Fatalf("DisableWAL Open error = %v", err)
+	if _, err := Open(t.TempDir(), OpenOptions{Create: true, PageSize: 1}); !errors.As(err, &latticeErr) || !errors.Is(err, ErrUnsupportedOption) {
+		t.Fatalf("PageSize Open error = %v", err)
 	}
-	if _, err := Deserialize(nil, OpenOptions{DisableWAL: true}); !errors.As(err, &latticeErr) || !errors.Is(err, ErrUnsupportedOption) {
-		t.Fatalf("DisableWAL Deserialize error = %v", err)
+	if _, err := Deserialize(nil, OpenOptions{PageSize: 1}); !errors.As(err, &latticeErr) || !errors.Is(err, ErrUnsupportedOption) {
+		t.Fatalf("PageSize Deserialize error = %v", err)
 	}
 	var db *DB
 	if _, err := db.GetNodesByLabel("Person"); !errors.As(err, &latticeErr) || !errors.Is(err, ErrDatabaseClosed) {

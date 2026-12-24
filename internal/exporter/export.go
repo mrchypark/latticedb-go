@@ -305,10 +305,6 @@ func SimulateCrash(dbPath string) error {
 	return store.SimulateCrash(dbPath)
 }
 
-func exportJSONContext(ctx context.Context, graph *store.GraphState, outputPath string) ([]byte, error) {
-	return exportJSONContextWithOptions(ctx, graph, outputPath, ExportOptions{})
-}
-
 func exportJSONContextWithOptions(ctx context.Context, graph *store.GraphState, outputPath string, opts ExportOptions) ([]byte, error) {
 	data, err := DumpGraphContextWithOptions(ctx, graph, opts)
 	if err != nil {
@@ -318,10 +314,6 @@ func exportJSONContextWithOptions(ctx context.Context, graph *store.GraphState, 
 		return nil, err
 	}
 	return data, nil
-}
-
-func exportJSONLContext(ctx context.Context, graph *store.GraphState, outputPath string) ([]byte, error) {
-	return exportJSONLContextWithOptions(ctx, graph, outputPath, ExportOptions{})
 }
 
 func exportJSONLContextWithOptions(ctx context.Context, graph *store.GraphState, outputPath string, opts ExportOptions) ([]byte, error) {
@@ -399,10 +391,6 @@ func exportJSONLContextTo(ctx context.Context, graph *store.GraphState, output i
 	return nil
 }
 
-func exportCSV(ctx context.Context, graph *store.GraphState, outputPath string) ([]byte, error) {
-	return exportCSVWithOptions(ctx, graph, outputPath, ExportOptions{})
-}
-
 func exportCSVWithOptions(ctx context.Context, graph *store.GraphState, outputPath string, opts ExportOptions) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -469,10 +457,6 @@ func exportCSVWithOptions(ctx context.Context, graph *store.GraphState, outputPa
 	// ponytail: generations remain immutable because readers have no lease;
 	// add explicit reader leases before reclaiming them automatically.
 	return manifest, nil
-}
-
-func exportDOTContext(ctx context.Context, graph *store.GraphState, outputPath string) ([]byte, error) {
-	return exportDOTContextWithOptions(ctx, graph, outputPath, ExportOptions{})
 }
 
 func exportDOTContextWithOptions(ctx context.Context, graph *store.GraphState, outputPath string, opts ExportOptions) ([]byte, error) {
@@ -691,10 +675,6 @@ func exportValue(value any) (exportedValue, error) {
 	return exportedValue{}, fmt.Errorf("unsupported export value type %T", value)
 }
 
-func writeNodesCSVContext(ctx context.Context, graph *store.GraphState, path string) error {
-	return writeNodesCSVContextWithBudget(ctx, graph, path, newExportBudget(ExportOptions{}))
-}
-
 func writeNodesCSVContextWithBudget(ctx context.Context, graph *store.GraphState, path string, budget *exportBudget) error {
 	file, tempPath, err := createTempOutput(path)
 	if err != nil {
@@ -740,10 +720,6 @@ func writeNodesCSVContextWithBudget(ctx context.Context, graph *store.GraphState
 		return err
 	}
 	return finishCSVOutput(file, writer, tempPath, path)
-}
-
-func writeEdgesCSVContext(ctx context.Context, graph *store.GraphState, path string) error {
-	return writeEdgesCSVContextWithBudget(ctx, graph, path, newExportBudget(ExportOptions{}))
 }
 
 func writeEdgesCSVContextWithBudget(ctx context.Context, graph *store.GraphState, path string, budget *exportBudget) error {

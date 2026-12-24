@@ -28,7 +28,6 @@ type queryPlan struct {
 	matchWhereScopes []matchWhereScope
 	whereClauses     []*whereClause
 	wherePredicate   wherePredicate
-	createNode       *createNodeClause
 	createPatterns   []createPatternClause
 	setClauses       []*setClause
 	createClause     *createClause
@@ -297,12 +296,6 @@ type createClause struct {
 	EdgeType  string
 	Props     map[string]valueExpr
 	Patterns  []createPatternClause
-}
-
-type createNodeClause struct {
-	Var    string
-	Labels []string
-	Props  map[string]valueExpr
 }
 
 type createPatternClause struct {
@@ -742,6 +735,8 @@ func collectQueryRows(it queryIterator, budget *queryBudget) ([]queryRow, error)
 type orderedQueryRow struct {
 	row      queryRow
 	sequence int
+	keys     []any
+	keyBytes uint64
 }
 
 const queryTopKCandidateBytes = 128
@@ -760,7 +755,15 @@ func (plan *queryPlan) collectTopKRows(it queryIterator, skip, limit int, budget
 		})()
 	}
 	var candidateBytes uint64
-	defer func() { budget.releaseTemporary(candidateBytes) }()
+	defer func() {
+		for i := range candidates {
+			if candidates[i].keyBytes != 0 {
+				budget.releaseTemporary(candidates[i].keyBytes)
+				candidates[i].keyBytes = 0
+			}
+		}
+		budget.releaseTemporary(candidateBytes)
+	}()
 	for sequence := 0; ; sequence++ {
 		if err := budget.check(0, 0); err != nil {
 			return nil, err
@@ -793,7 +796,35 @@ func (plan *queryPlan) collectTopKRows(it queryIterator, skip, limit int, budget
 			budget.releaseTemporary(candidateBytes)
 			candidateBytes = nextBytes
 		}
-		candidates, err = plan.pushTopKRow(candidates, orderedQueryRow{row: row, sequence: sequence}, candidateLimit, budget)
+		item := orderedQueryRow{row: row, sequence: sequence}
+		if hasComputedOrderClause(plan.orderClauses) {
+			width := len(plan.orderClauses)
+			itemBytes := uint64(width) * 16
+			if err := budget.chargeTemporary(itemBytes); err != nil {
+				budget.releaseRows(1)
+				return nil, err
+			}
+			keys := make([]any, width)
+			for j, clause := range plan.orderClauses {
+				val, evalErr := clause.eval(row, budget)
+				if evalErr != nil {
+					budget.releaseTemporary(itemBytes)
+					budget.releaseRows(1)
+					return nil, evalErr
+				}
+				valBytes := queryValueBytes(val)
+				if err := budget.chargeTemporary(valBytes); err != nil {
+					budget.releaseTemporary(itemBytes)
+					budget.releaseRows(1)
+					return nil, err
+				}
+				itemBytes = saturatingAdd(itemBytes, valBytes)
+				keys[j] = val
+			}
+			item.keys = keys
+			item.keyBytes = itemBytes
+		}
+		candidates, err = plan.pushTopKRow(candidates, item, candidateLimit, budget)
 		budget.releaseRows(1)
 		if err != nil {
 			return nil, err
@@ -831,7 +862,7 @@ func (plan *queryPlan) pushTopKRow(heap []orderedQueryRow, row orderedQueryRow, 
 			parent := (child - 1) / 2
 			comparison, err := compare(heap[child], heap[parent])
 			if err != nil {
-				return nil, err
+				return heap, err
 			}
 			if comparison <= 0 {
 				break
@@ -843,10 +874,19 @@ func (plan *queryPlan) pushTopKRow(heap []orderedQueryRow, row orderedQueryRow, 
 	}
 	comparison, err := compare(row, heap[0])
 	if err != nil {
-		return nil, err
+		if row.keyBytes != 0 {
+			budget.releaseTemporary(row.keyBytes)
+		}
+		return heap, err
 	}
 	if comparison >= 0 {
+		if row.keyBytes != 0 {
+			budget.releaseTemporary(row.keyBytes)
+		}
 		return heap, nil
+	}
+	if heap[0].keyBytes != 0 {
+		budget.releaseTemporary(heap[0].keyBytes)
 	}
 	heap[0] = row
 	for parent := 0; ; {
@@ -857,7 +897,7 @@ func (plan *queryPlan) pushTopKRow(heap []orderedQueryRow, row orderedQueryRow, 
 			}
 			comparison, err := compare(heap[child], heap[worst])
 			if err != nil {
-				return nil, err
+				return heap, err
 			}
 			if comparison > 0 {
 				worst = child
@@ -1033,11 +1073,6 @@ func (plan *queryPlan) validateBindings() error {
 			return fmt.Errorf("unknown binding %q", name)
 		}
 		if err := bind(plan.unwindClause.Var, bindingValue); err != nil {
-			return err
-		}
-	}
-	if plan.createNode != nil {
-		if err := bind(plan.createNode.Var, bindingNode); err != nil {
 			return err
 		}
 	}
@@ -1283,18 +1318,6 @@ func (plan *queryPlan) validateBindings() error {
 		}
 		if err := requireExpr(clause.Expr); err != nil {
 			return err
-		}
-	}
-	if plan.createNode != nil {
-		for _, expr := range plan.createNode.Props {
-			for _, name := range valueExprBindings(expr) {
-				if name == plan.createNode.Var {
-					return fmt.Errorf("binding %q is not available while it is created", name)
-				}
-			}
-			if err := requireExpr(expr); err != nil {
-				return err
-			}
 		}
 	}
 	if plan.createClause != nil && len(plan.createClause.Patterns) == 0 {
@@ -1588,7 +1611,7 @@ func (plan *queryPlan) mutates() bool {
 // mutatesLocally reports whether this part alone writes, which the per-part
 // execution fast paths need.
 func (plan *queryPlan) mutatesLocally() bool {
-	return plan.createNode != nil || len(plan.createPatterns) != 0 || len(plan.setClauses) != 0 || plan.createClause != nil || plan.mergeClause != nil || plan.removeClause != nil || plan.deleteClause != nil
+	return len(plan.createPatterns) != 0 || len(plan.setClauses) != 0 || plan.createClause != nil || plan.mergeClause != nil || plan.removeClause != nil || plan.deleteClause != nil
 }
 
 func (plan *queryPlan) execute(tx *Tx, params map[string]any, budget *queryBudget) (QueryResult, error) {
@@ -1779,17 +1802,6 @@ func (plan *queryPlan) executeWithInput(tx *Tx, params map[string]any, budget *q
 			return QueryResult{}, err
 		}
 	}
-	if plan.createNode != nil {
-		nextRows, err := plan.createNode.apply(tx, rows, params, budget)
-		if err != nil {
-			return QueryResult{}, err
-		}
-		if err := budget.transferRows(len(rows), len(nextRows)); err != nil {
-			return QueryResult{}, err
-		}
-		rows = nextRows
-		rowRoot.setRows(rows)
-	}
 	if plan.createClause != nil {
 		if err := plan.createClause.apply(tx, rows, params, budget); err != nil {
 			return QueryResult{}, err
@@ -1826,9 +1838,7 @@ func (plan *queryPlan) executeWithInput(tx *Tx, params map[string]any, budget *q
 			return QueryResult{}, errors.New("WITH must be followed by another clause")
 		}
 		stream.Close()
-		match = nil
 		matchRoot.setIterator(nil)
-		input = nil
 		rows = nil
 		rowRoot.setRows(nil)
 		unroot := budget.sourceRows(func() []queryRow { return projected })
@@ -1851,9 +1861,7 @@ func (plan *queryPlan) executeWithInput(tx *Tx, params map[string]any, budget *q
 		return plan.returnClause.renderAggregates(rows, params, plan.orderClauses, skip, aggregateLimit, budget)
 	}
 	if len(plan.orderClauses) != 0 {
-		if err := sortQueryRows(rows, func(left, right queryRow) (int, error) {
-			return plan.compareOrderedRowsWithBudget(left, right, budget)
-		}, budget); err != nil {
+		if err := sortRowsWithOrderClauses(rows, plan.orderClauses, true, budget); err != nil {
 			return QueryResult{}, err
 		}
 	}
@@ -2497,10 +2505,6 @@ func bindingsOverlap(left, right []string) bool {
 		}
 	}
 	return false
-}
-
-func (plan *queryPlan) patternCardinality(tx *Tx, pattern matchPattern, params map[string]any) (int, error) {
-	return plan.patternCardinalityWithBudget(tx, pattern, params, nil)
 }
 
 func (plan *queryPlan) patternCardinalityWithBudget(tx *Tx, pattern matchPattern, params map[string]any, budget *queryBudget) (int, error) {
@@ -4774,55 +4778,6 @@ func refreshQueryEntities(tx *Tx, value any, budget *queryBudget) (any, error) {
 	}
 }
 
-func (clause *createNodeClause) apply(tx *Tx, rows []queryRow, params map[string]any, budget *queryBudget) ([]queryRow, error) {
-	nextRows := make([]queryRow, 0, len(rows))
-	var temporaryBytes uint64
-	defer func() { budget.releaseTemporary(temporaryBytes) }()
-	for _, row := range rows {
-		if err := budget.check(1, 0); err != nil {
-			return nil, err
-		}
-		props := make(map[string]any, len(clause.Props))
-		for key, expr := range clause.Props {
-			if err := budget.check(1, 0); err != nil {
-				return nil, err
-			}
-			value, err := evalQueryExpr(expr, row, params, budget)
-			if err != nil {
-				return nil, err
-			}
-			normalized, temporary, err := normalizeRetainedMutationValue(value, budget)
-			if err != nil {
-				return nil, err
-			}
-			temporaryBytes = saturatingAdd(temporaryBytes, temporary)
-			props[key] = normalized
-		}
-
-		node, err := tx.CreateNode(CreateNodeOptions{
-			Labels:     slices.Clone(clause.Labels),
-			Properties: props,
-		})
-		if err != nil {
-			return nil, err
-		}
-
-		nextRow := row.clone()
-		if clause.Var != "" {
-			record, err := budget.readNode(tx.graph, node.ID)
-			if err != nil {
-				return nil, err
-			}
-			nextRow.set(clause.Var, boundValue{Node: record})
-		}
-		if budget.source != nil {
-			budget.escapeSource(nextRow)
-		}
-		nextRows = append(nextRows, nextRow)
-	}
-	return nextRows, nil
-}
-
 func applyCreatePatterns(tx *Tx, rows []queryRow, params map[string]any, patterns []createPatternClause, budget *queryBudget) error {
 	var temporaryBytes uint64
 	defer func() { budget.releaseTemporary(temporaryBytes) }()
@@ -5401,30 +5356,7 @@ func (clause *returnClause) projectRows(rows []queryRow, plan *queryPlan, params
 		}
 	}
 	if len(plan.withOrder) != 0 {
-		if err := sortQueryRows(projected, func(left, right queryRow) (int, error) {
-			for _, order := range plan.withOrder {
-				leftVal, err := order.eval(left, budget)
-				if err != nil {
-					return 0, err
-				}
-				rightVal, err := order.eval(right, budget)
-				if err != nil {
-					return 0, err
-				}
-				comparison, err := compareOrderValuesWithBudget(leftVal, rightVal, budget)
-				if err != nil {
-					return 0, err
-				}
-				if comparison == 0 {
-					continue
-				}
-				if order.Desc {
-					return -comparison, nil
-				}
-				return comparison, nil
-			}
-			return 0, nil
-		}, budget); err != nil {
+		if err := sortRowsWithOrderClauses(projected, plan.withOrder, false, budget); err != nil {
 			return nil, err
 		}
 	}
@@ -6197,16 +6129,6 @@ func sortDistinctMapKeys(keys, scratch []string, budget *queryBudget) ([]string,
 	return from, nil
 }
 
-func resultRowsEqual(columns []string, left, right map[string]any) bool {
-	for _, column := range columns {
-		leftValue, rightValue := left[column], right[column]
-		if !distinctValuesEqual(leftValue, rightValue) {
-			return false
-		}
-	}
-	return true
-}
-
 func resultRowsEqualWithBudget(columns []string, left, right map[string]any, budget *queryBudget) (bool, error) {
 	for _, column := range columns {
 		leftValue, rightValue := left[column], right[column]
@@ -6216,39 +6138,6 @@ func resultRowsEqualWithBudget(columns []string, left, right map[string]any, bud
 		}
 	}
 	return true, nil
-}
-
-func distinctValuesEqual(left, right any) bool {
-	if left == nil || right == nil {
-		return left == nil && right == nil
-	}
-	switch left := left.(type) {
-	case []any:
-		right, ok := right.([]any)
-		if !ok || len(left) != len(right) {
-			return false
-		}
-		for index := range left {
-			if !distinctValuesEqual(left[index], right[index]) {
-				return false
-			}
-		}
-		return true
-	case map[string]any:
-		right, ok := right.(map[string]any)
-		if !ok || len(left) != len(right) {
-			return false
-		}
-		for key, value := range left {
-			rightValue, exists := right[key]
-			if !exists || !distinctValuesEqual(value, rightValue) {
-				return false
-			}
-		}
-		return true
-	default:
-		return queryValuesEqual(left, right)
-	}
 }
 
 func queryValueBytes(value any) uint64 {
@@ -6590,14 +6479,6 @@ func cloneRetainedQueryValue(value any) any {
 	default:
 		return store.CloneValue(value)
 	}
-}
-
-func (pattern edgePattern) applyEdgeID(tx *Tx, row queryRow, id uint64, rows []queryRow, budget *queryBudget) ([]queryRow, error) {
-	outputRoot := budget.rowSources(rows)
-	defer outputRoot.close(budget)
-	scope := budget.sourceScope()
-	defer scope.close()
-	return pattern.applyEdgeIDWithin(tx, row, id, rows, budget)
 }
 
 func (pattern edgePattern) applyEdgeIDWithin(tx *Tx, row queryRow, id uint64, rows []queryRow, budget *queryBudget) ([]queryRow, error) {

@@ -5,25 +5,25 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/mrchypark/latticedb-go/internal/store"
 )
 
-func withLocalBinding(row queryRow, name string, value boundValue) queryRow {
-	value.Bound = true
+func prepareLocalBinding(row queryRow, name string) (queryRow, int) {
 	child := row.clone()
 	if slot, ok := child.index[name]; ok {
-		child.slots[slot] = value
-		return child
+		return child, slot
 	}
 	newIndex := make(map[string]int, len(child.index)+1)
 	for k, v := range child.index {
 		newIndex[k] = v
 	}
-	newIndex[name] = len(child.slots)
+	slot := len(child.slots)
+	newIndex[name] = slot
 	child.index = newIndex
-	child.slots = append(child.slots, value)
-	return child
+	child.slots = append(child.slots, boundValue{})
+	return child, slot
 }
 
 func valueToBoundValue(item any) boundValue {
@@ -193,13 +193,16 @@ func (expr listComprehensionExpr) eval(row queryRow, params map[string]any, budg
 		return nil, fmt.Errorf("list comprehension requires list, got %s", valueKind(listVal))
 	}
 	out := make([]any, 0, len(items))
+	child, localSlot := prepareLocalBinding(row, expr.Var)
 	for _, item := range items {
 		if budget != nil {
 			if err := budget.check(1, 0); err != nil {
 				return nil, err
 			}
 		}
-		child := withLocalBinding(row, expr.Var, valueToBoundValue(item))
+		bv := valueToBoundValue(item)
+		bv.Bound = true
+		child.slots[localSlot] = bv
 		if expr.Where != nil {
 			truth, err := expr.Where.eval(child, params, budget)
 			if err != nil {
@@ -342,13 +345,16 @@ func (expr listPredicateExpr) evalTruth(row queryRow, params map[string]any, bud
 	}
 	hasUnknown := false
 	trueCount := 0
+	child, localSlot := prepareLocalBinding(row, expr.Var)
 	for _, item := range items {
 		if budget != nil {
 			if err := budget.check(1, 0); err != nil {
 				return predicateUnknown, err
 			}
 		}
-		child := withLocalBinding(row, expr.Var, valueToBoundValue(item))
+		bv := valueToBoundValue(item)
+		bv.Bound = true
+		child.slots[localSlot] = bv
 		truth, err := expr.Where.eval(child, params, budget)
 		if err != nil {
 			return predicateUnknown, err
@@ -519,21 +525,27 @@ func (expr mapProjectionExpr) eval(row queryRow, params map[string]any, budget *
 	for _, item := range expr.Items {
 		if item.AllProps {
 			var propsMap map[string]any
+			alreadyCloned := false
 			if binding.Node != nil {
 				propsMap = binding.Node.Properties.CloneMap()
+				alreadyCloned = true
 			} else if binding.Edge != nil {
 				propsMap = binding.Edge.Properties.CloneMap()
+				alreadyCloned = true
 			} else if binding.HasValue {
 				if m, ok := binding.Value.(map[string]any); ok {
 					propsMap = m
 				}
 			}
 			for k, v := range propsMap {
-				cloned := store.CloneValue(v)
-				if err := reserveExpression(budget, uint64(len(k))+queryValueBytes(cloned)); err != nil {
+				val := v
+				if !alreadyCloned {
+					val = store.CloneValue(v)
+				}
+				if err := reserveExpression(budget, uint64(len(k))+queryValueBytes(val)); err != nil {
 					return nil, err
 				}
-				out[k] = cloned
+				out[k] = val
 			}
 			continue
 		}
@@ -548,6 +560,40 @@ func (expr mapProjectionExpr) eval(row queryRow, params map[string]any, budget *
 		out[item.Key] = cloned
 	}
 	return out, nil
+}
+
+const (
+	maxCompiledRegexCache      = 256
+	maxCompiledRegexPatternLen = 1024
+)
+
+var (
+	compiledRegexMu    sync.RWMutex
+	compiledRegexCache = make(map[string]*regexp.Regexp)
+)
+
+func compileAnchoredRegex(pattern string) (*regexp.Regexp, error) {
+	if len(pattern) <= maxCompiledRegexPatternLen {
+		compiledRegexMu.RLock()
+		re, ok := compiledRegexCache[pattern]
+		compiledRegexMu.RUnlock()
+		if ok {
+			return re, nil
+		}
+	}
+	compiled, err := regexp.Compile("^(?:" + pattern + ")$")
+	if err != nil {
+		return nil, err
+	}
+	if len(pattern) <= maxCompiledRegexPatternLen {
+		compiledRegexMu.Lock()
+		if len(compiledRegexCache) >= maxCompiledRegexCache {
+			clear(compiledRegexCache)
+		}
+		compiledRegexCache[strings.Clone(pattern)] = compiled
+		compiledRegexMu.Unlock()
+	}
+	return compiled, nil
 }
 
 func evalWhereRegex(value any, expected any, budget *queryBudget) (predicateTruth, error) {
@@ -565,7 +611,7 @@ func evalWhereRegex(value any, expected any, budget *queryBudget) (predicateTrut
 			return predicateUnknown, err
 		}
 	}
-	re, err := regexp.Compile("^(?:" + patternText + ")$")
+	re, err := compileAnchoredRegex(patternText)
 	if err != nil {
 		return predicateUnknown, fmt.Errorf("invalid regular expression %q: %w", patternText, err)
 	}

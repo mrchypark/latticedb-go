@@ -71,17 +71,10 @@ type OpenOptions struct {
 	CacheSizeMB uint32
 	// PageSize selects a power of two from 1024 to 65536 for new disk databases.
 	// Zero uses the native default. Existing databases must match a nonzero request.
-	PageSize uint32
-	// EnableWAL is reserved for compatibility; true is unsupported because WAL is always enabled. Leave false (the default).
-	EnableWAL bool
-	// DisableWAL requests an unsupported mode because WAL is always enabled. Leave false (the default).
-	DisableWAL bool
-	// EnableAdjacencyCache is reserved for compatibility; true is unsupported. Leave false (the default).
-	EnableAdjacencyCache bool
-	EnableVectors        bool
-	EnableVector         bool
-	DisableLock          bool
-	VectorIndexMode      VectorIndexMode
+	PageSize        uint32
+	EnableVector    bool
+	DisableLock     bool
+	VectorIndexMode VectorIndexMode
 	// VectorM controls the HNSW upper-level degree (2..64). Zero selects 16.
 	VectorM          uint16
 	VectorDimensions uint16
