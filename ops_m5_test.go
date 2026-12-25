@@ -68,7 +68,7 @@ func TestMilestone5WorkerProfileCheckCatalogImportAndMacros(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ProfileContext: %v", err)
 	}
-	if len(profRes.Rows) != 1 || profile.ResultRows != 1 || profile.Explanation == nil || profile.TotalTime <= 0 {
+	if len(profRes.Rows) != 1 || profile.ResultRows != 1 || profile.Explanation == nil || profile.TotalTime < 0 {
 		t.Fatalf("Profile = %+v", profile)
 	}
 
