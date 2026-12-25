@@ -441,6 +441,9 @@ type GraphState struct {
 	VectorIndex      VectorIndex
 	VectorTombstones PagedMap[[]float32]
 	VectorNamespaces map[VectorNamespace]VectorNamespaceState
+	// PageVectorNodeCache holds an optional generation-scoped read-only cache of
+	// decoded page HNSW nodes. Never copied by ForkGraphState.
+	PageVectorNodeCache any
 	// VectorNamespace is a transient selector supplied by the caller and is
 	// retained across shallow clones while the namespace map is copied.
 	VectorNamespace *VectorNamespace

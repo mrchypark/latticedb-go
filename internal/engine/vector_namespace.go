@@ -12,7 +12,11 @@ type VectorMetric = store.VectorMetric
 type VectorNamespace = store.VectorNamespace
 type VectorNamespaceState = store.VectorNamespaceState
 
-const VectorMetricL2 = store.VectorMetricL2
+const (
+	VectorMetricL2         = store.VectorMetricL2
+	VectorMetricCosine     = store.VectorMetricCosine
+	VectorMetricDotProduct = store.VectorMetricDotProduct
+)
 
 func normalizeVectorNamespace(namespace VectorNamespace, dimensions uint16) (VectorNamespace, error) {
 	if namespace.Property == "" {
@@ -32,7 +36,7 @@ func normalizeVectorNamespace(namespace VectorNamespace, dimensions uint16) (Vec
 	if dimensions == 0 || namespace.Dimensions != dimensions {
 		return VectorNamespace{}, fmt.Errorf("vector namespace dimensions %d do not match configured dimensions %d", namespace.Dimensions, dimensions)
 	}
-	if namespace.Metric != VectorMetricL2 {
+	if namespace.Metric != VectorMetricL2 && namespace.Metric != VectorMetricCosine && namespace.Metric != VectorMetricDotProduct {
 		return VectorNamespace{}, fmt.Errorf("%w: vector metric %d is unsupported", ErrUnsupportedOption, namespace.Metric)
 	}
 	return namespace, nil

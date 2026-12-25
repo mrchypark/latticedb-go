@@ -120,7 +120,11 @@ func (db *DB) ftsSearchGraph(ctx context.Context, graph *store.GraphState, query
 	if documentCount != 0 {
 		averageLength = float64(totalLength) / float64(documentCount)
 	}
+	matchesFilter, hasFilter := ftsOptionsFilter(opts)
 	err = graph.VisitFTS(store.WithPageReadBudget(ctx, budget), func(nodeID uint64, record *store.FTSRecord) error {
+		if hasFilter && !matchesFilter(nodeID) {
+			return nil
+		}
 		tokens, tokenBytes, err := ftsRecordTokens(ctx, record, opts.Analyzer, budget)
 		if err != nil {
 			return err

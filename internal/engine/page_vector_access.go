@@ -1,8 +1,61 @@
 package engine
 
 import (
+	"sync"
+
 	"github.com/mrchypark/latticedb-go/internal/store"
 )
+
+const maxPageVectorGenCacheNodes = 2048
+
+// pageVectorGenCache caches immutable decoded PageVectorNode records for one
+// committed GraphState generation across concurrent read-only searches.
+type pageVectorGenCache struct {
+	mu    sync.RWMutex
+	nodes map[string]map[uint64]*store.PageVectorNode
+}
+
+func (c *pageVectorGenCache) get(namespace string, id uint64) *store.PageVectorNode {
+	if c == nil {
+		return nil
+	}
+	c.mu.RLock()
+	ns := c.nodes[namespace]
+	var n *store.PageVectorNode
+	if ns != nil {
+		n = ns[id]
+	}
+	c.mu.RUnlock()
+	return n
+}
+
+func (c *pageVectorGenCache) put(namespace string, id uint64, node *store.PageVectorNode) {
+	if c == nil || node == nil {
+		return
+	}
+	c.mu.Lock()
+	if c.nodes == nil {
+		c.nodes = make(map[string]map[uint64]*store.PageVectorNode)
+	}
+	ns := c.nodes[namespace]
+	if ns == nil {
+		ns = make(map[uint64]*store.PageVectorNode)
+		c.nodes[namespace] = ns
+	}
+	if len(ns) < maxPageVectorGenCacheNodes {
+		ns[id] = node
+	} else if node.Level >= 1 {
+		// Prioritize upper-layer routing nodes when cache is at capacity.
+		for k, v := range ns {
+			if v.Level == 0 {
+				delete(ns, k)
+				ns[id] = node
+				break
+			}
+		}
+	}
+	c.mu.Unlock()
+}
 
 // Reads are immutable. The cache lives for one search or writable transaction;
 // writes reach the page transaction before publishing an owned cached snapshot.
@@ -13,6 +66,7 @@ type pageVectorAccess struct {
 	budget      *directSearchBudget
 	limit, used uint64
 	scratch     *vectorSearchScratch
+	genCache    *pageVectorGenCache
 }
 
 const pageVectorScratchBytes = 512 << 10
@@ -58,11 +112,24 @@ func (a *pageVectorAccess) Get(id uint64) (*store.PageVectorNode, error) {
 		a.moveToFront(entry)
 		return entry.node, nil
 	}
+	if a.genCache != nil {
+		if n := a.genCache.get(a.PageVectorIndex.Namespace, id); n != nil {
+			if a.limit != 0 {
+				a.admit(id, n, nil)
+			}
+			return n, nil
+		}
+	}
 	n, err := a.PageVectorIndex.Get(id)
-	if err != nil || n == nil || a.limit == 0 {
+	if err != nil || n == nil {
 		return n, err
 	}
-	a.admit(id, n, nil)
+	if a.genCache != nil {
+		a.genCache.put(a.PageVectorIndex.Namespace, id, n)
+	}
+	if a.limit != 0 {
+		a.admit(id, n, nil)
+	}
 	return n, nil
 }
 

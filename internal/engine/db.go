@@ -172,22 +172,29 @@ type QueryOptions struct {
 }
 
 type VectorSearchOptions struct {
-	K         uint32
-	EfSearch  uint16
-	Exact     bool
-	MaxWork   uint64
-	MaxBytes  uint64
-	Namespace *VectorNamespace
+	K              uint32
+	EfSearch       uint16
+	Exact          bool
+	MaxWork        uint64
+	MaxBytes       uint64
+	Namespace      *VectorNamespace
+	Metric         VectorMetric
+	AllowedNodeIDs []uint64
+	Filter         func(uint64) bool
 }
 
 type FTSSearchOptions struct {
-	Limit         uint32
-	MaxDistance   uint32
-	MinTermLength uint32
-	MaxWork       uint64
-	MaxBytes      uint64
-	Scoring       FTSScoring
-	Analyzer      FTSAnalyzer
+	Limit          uint32
+	MaxDistance    uint32
+	MinTermLength  uint32
+	MaxWork        uint64
+	MaxBytes       uint64
+	Scoring        FTSScoring
+	Analyzer       FTSAnalyzer
+	AllowedNodeIDs []uint64
+	Filter         func(uint64) bool
+	MaxQueryTerms  uint32
+	MaxTermDFRatio float32
 }
 
 type QueryCacheStats struct {

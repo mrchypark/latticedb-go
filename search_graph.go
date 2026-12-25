@@ -30,10 +30,21 @@ type SearchGraphMetric = engine.SearchGraphMetric
 // SearchGraphRankDirection specifies whether higher or lower values rank first.
 type SearchGraphRankDirection = engine.SearchGraphRankDirection
 
+// SearchGraphDirection selects traversal direction for SearchGraphExpansion.
+type SearchGraphDirection = engine.SearchGraphDirection
+
 const (
-	SearchGraphFrequency = engine.SearchGraphFrequency
-	SearchGraphBM25      = engine.SearchGraphBM25
-	SearchGraphL2        = engine.SearchGraphL2
+	SearchGraphOutgoing = engine.SearchGraphOutgoing
+	SearchGraphIncoming = engine.SearchGraphIncoming
+	SearchGraphBoth     = engine.SearchGraphBoth
+
+	SearchGraphFrequency  = engine.SearchGraphFrequency
+	SearchGraphBM25       = engine.SearchGraphBM25
+	SearchGraphL2         = engine.SearchGraphL2
+	SearchGraphCosine     = engine.SearchGraphCosine
+	SearchGraphDotProduct = engine.SearchGraphDotProduct
+	SearchGraphRRF        = engine.SearchGraphRRF
+	SearchGraphGraph      = engine.SearchGraphGraph
 
 	SearchGraphHigherFirst = engine.SearchGraphHigherFirst
 	SearchGraphLowerFirst  = engine.SearchGraphLowerFirst

@@ -22,8 +22,13 @@ func pageVectorSearch(ctx context.Context, index store.PageVectorIndex, query []
 }
 
 func pageVectorSearchWithMeta(ctx context.Context, index store.PageVectorIndex, query []float32, k, ef, m int, budget *directSearchBudget, meta store.PageVectorMeta) ([]VectorSearchResult, error) {
+	return pageVectorSearchWithMetaCached(ctx, index, query, k, ef, m, budget, meta, nil)
+}
+
+func pageVectorSearchWithMetaCached(ctx context.Context, index store.PageVectorIndex, query []float32, k, ef, m int, budget *directSearchBudget, meta store.PageVectorMeta, genCache *pageVectorGenCache) ([]VectorSearchResult, error) {
 	index.MaxRecordBytes = pageVectorNodeReadBudget(len(query), m)
 	access := newPageVectorAccess(index, budget, false)
+	access.genCache = genCache
 	defer access.close()
 	if !meta.Valid || int(meta.Dimensions) != len(query) || int(meta.M) != m {
 		return nil, fmt.Errorf("page HNSW index configuration is invalid")

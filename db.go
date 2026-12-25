@@ -395,19 +395,42 @@ func (db *DB) QueryContext(ctx context.Context, query string, params map[string]
 	return convertQueryResult(result), nil
 }
 
+func toEngineVectorSearchOptions(opts VectorSearchOptions) engine.VectorSearchOptions {
+	return engine.VectorSearchOptions{
+		K:              opts.K,
+		EfSearch:       opts.EfSearch,
+		Exact:          opts.Exact,
+		MaxWork:        opts.MaxWork,
+		MaxBytes:       opts.MaxBytes,
+		Namespace:      opts.Namespace,
+		Metric:         opts.Metric,
+		AllowedNodeIDs: opts.AllowedNodeIDs,
+		Filter:         opts.Filter,
+	}
+}
+
+func toEngineFTSSearchOptions(opts FTSSearchOptions) engine.FTSSearchOptions {
+	return engine.FTSSearchOptions{
+		Limit:          opts.Limit,
+		MaxDistance:    opts.MaxDistance,
+		MinTermLength:  opts.MinTermLength,
+		MaxWork:        opts.MaxWork,
+		MaxBytes:       opts.MaxBytes,
+		Scoring:        opts.Scoring,
+		Analyzer:       opts.Analyzer,
+		AllowedNodeIDs: opts.AllowedNodeIDs,
+		Filter:         opts.Filter,
+		MaxQueryTerms:  opts.MaxQueryTerms,
+		MaxTermDFRatio: opts.MaxTermDFRatio,
+	}
+}
+
 func (db *DB) VectorSearch(vector []float32, opts VectorSearchOptions) ([]VectorSearchResult, error) {
 	inner, err := db.requireOpen()
 	if err != nil {
 		return nil, wrapError(err)
 	}
-	results, err := inner.VectorSearch(vector, engine.VectorSearchOptions{
-		K:         opts.K,
-		EfSearch:  opts.EfSearch,
-		Exact:     opts.Exact,
-		MaxWork:   opts.MaxWork,
-		MaxBytes:  opts.MaxBytes,
-		Namespace: opts.Namespace,
-	})
+	results, err := inner.VectorSearch(vector, toEngineVectorSearchOptions(opts))
 	if err != nil {
 		return nil, wrapError(err)
 	}
@@ -419,7 +442,7 @@ func (db *DB) VectorSearchContext(ctx context.Context, vector []float32, opts Ve
 	if err != nil {
 		return nil, wrapError(err)
 	}
-	results, err := inner.VectorSearchContext(ctx, vector, engine.VectorSearchOptions{K: opts.K, EfSearch: opts.EfSearch, Exact: opts.Exact, MaxWork: opts.MaxWork, MaxBytes: opts.MaxBytes, Namespace: opts.Namespace})
+	results, err := inner.VectorSearchContext(ctx, vector, toEngineVectorSearchOptions(opts))
 	if err != nil {
 		return nil, wrapError(err)
 	}
@@ -431,15 +454,7 @@ func (db *DB) FTSSearch(query string, opts FTSSearchOptions) ([]FTSSearchResult,
 	if err != nil {
 		return nil, wrapError(err)
 	}
-	results, err := inner.FTSSearch(query, engine.FTSSearchOptions{
-		Limit:         opts.Limit,
-		MaxDistance:   opts.MaxDistance,
-		MinTermLength: opts.MinTermLength,
-		MaxWork:       opts.MaxWork,
-		MaxBytes:      opts.MaxBytes,
-		Scoring:       opts.Scoring,
-		Analyzer:      opts.Analyzer,
-	})
+	results, err := inner.FTSSearch(query, toEngineFTSSearchOptions(opts))
 	if err != nil {
 		return nil, wrapError(err)
 	}
@@ -451,7 +466,7 @@ func (db *DB) FTSSearchContext(ctx context.Context, query string, opts FTSSearch
 	if err != nil {
 		return nil, wrapError(err)
 	}
-	results, err := inner.FTSSearchContext(ctx, query, engine.FTSSearchOptions{Limit: opts.Limit, MaxDistance: opts.MaxDistance, MinTermLength: opts.MinTermLength, MaxWork: opts.MaxWork, MaxBytes: opts.MaxBytes, Scoring: opts.Scoring, Analyzer: opts.Analyzer})
+	results, err := inner.FTSSearchContext(ctx, query, toEngineFTSSearchOptions(opts))
 	if err != nil {
 		return nil, wrapError(err)
 	}

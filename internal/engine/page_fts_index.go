@@ -712,12 +712,37 @@ func chargeFTSStringSort(budget *directSearchBudget, length int) error {
 	return budget.add(work)
 }
 
+func ftsOptionsFilter(opts FTSSearchOptions) (func(uint64) bool, bool) {
+	if len(opts.AllowedNodeIDs) == 0 && opts.Filter == nil {
+		return nil, false
+	}
+	var allowedSet map[uint64]struct{}
+	if len(opts.AllowedNodeIDs) > 0 {
+		allowedSet = make(map[uint64]struct{}, len(opts.AllowedNodeIDs))
+		for _, id := range opts.AllowedNodeIDs {
+			allowedSet[id] = struct{}{}
+		}
+	}
+	return func(id uint64) bool {
+		if allowedSet != nil {
+			if _, ok := allowedSet[id]; !ok {
+				return false
+			}
+		}
+		if opts.Filter != nil && !opts.Filter(id) {
+			return false
+		}
+		return true
+	}, true
+}
+
 func collectPageFTSResults(ctx context.Context, page *store.PageGraph, index string, terms, postingTerms []string, opts FTSSearchOptions, stats store.PageFTSStats, budget *directSearchBudget) ([]FTSSearchResult, error) {
 	// Map document IDs to the same per-query-term frequencies used by the legacy scorer.
 	type docScore struct {
 		length      uint64
 		frequencies []uint64
 	}
+	matchesFilter, hasFilter := ftsOptionsFilter(opts)
 	var bytes uint64
 	mapBase := uint64(64)
 	if err := budget.reserveBytes(mapBase); err != nil {
@@ -759,6 +784,9 @@ func collectPageFTSResults(ctx context.Context, page *store.PageGraph, index str
 		if err := page.VisitFTSPostings(ctx, index, token, func(posting store.PageFTSPosting) error {
 			if err := budget.add(1); err != nil {
 				return err
+			}
+			if hasFilter && !matchesFilter(posting.DocumentID) {
+				return nil
 			}
 			doc := docs[posting.DocumentID]
 			if doc == nil {
