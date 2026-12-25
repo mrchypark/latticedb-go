@@ -165,7 +165,7 @@ func scanNamedFTSDefinition(ctx context.Context, graph *store.GraphState, def FT
 	}
 	var documentCount, totalLength uint64
 	var df []uint64
-	if opts.Scoring == FTSScoringBM25 {
+	if opts.Scoring == FTSScoringBM25 || opts.MaxQueryTerms > 0 || opts.MaxTermDFRatio > 0 {
 		dfBytes := saturatingMul(uint64(len(terms)), 8)
 		if err := budget.reserveBytes(dfBytes); err != nil {
 			return err

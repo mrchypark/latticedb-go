@@ -3369,13 +3369,16 @@ func buildPersistedDeltaWithMetadataOwnership(graph *GraphState, nextNodeID, nex
 func persistedPropertyIndexDefinitions(definitions []PropertyIndexDefinition) []persistedPropertyIndexDefinition {
 	persisted := make([]persistedPropertyIndexDefinition, len(definitions))
 	for index, definition := range definitions {
-		persisted[index] = persistedPropertyIndexDefinition{Scope: definition.Scope, Property: definition.Property}
+		persisted[index] = persistedPropertyIndexDefinition{Scope: definition.Scope, Property: definition.Property, SecondaryProperty: definition.SecondaryProperty}
 	}
 	slices.SortFunc(persisted, func(left, right persistedPropertyIndexDefinition) int {
 		if order := strings.Compare(left.Scope, right.Scope); order != 0 {
 			return order
 		}
-		return strings.Compare(left.Property, right.Property)
+		if order := strings.Compare(left.Property, right.Property); order != 0 {
+			return order
+		}
+		return strings.Compare(left.SecondaryProperty, right.SecondaryProperty)
 	})
 	return persisted
 }
@@ -3559,7 +3562,7 @@ func base64SnapshotBytes(length uint64) uint64 {
 }
 
 func propertyIndexSnapshotBytes(definition PropertyIndexDefinition) uint64 {
-	return snapshotAdd(64, snapshotAdd(snapshotMul(uint64(len(definition.Scope)), 6), snapshotMul(uint64(len(definition.Property)), 6)))
+	return snapshotAdd(64, snapshotAdd(snapshotAdd(snapshotMul(uint64(len(definition.Scope)), 6), snapshotMul(uint64(len(definition.Property)), 6)), snapshotMul(uint64(len(definition.SecondaryProperty)), 6)))
 }
 
 func nodeSnapshotBytes(node *NodeRecord) (uint64, error) {

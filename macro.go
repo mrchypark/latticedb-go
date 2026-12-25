@@ -52,8 +52,7 @@ func (r *MacroRegistry) Register(name string, params []string, body string) erro
 }
 
 func containsMacroCall(body, name string) bool {
-	lowerBody := strings.ToLower(body)
-	target := strings.ToLower(name) + "("
+	target := name + "("
 	inSingle := false
 	inDouble := false
 	for i := 0; i < len(body); i++ {
@@ -70,7 +69,7 @@ func containsMacroCall(body, name string) bool {
 			inDouble = !inDouble
 			continue
 		}
-		if !inSingle && !inDouble && strings.HasPrefix(lowerBody[i:], target) {
+		if !inSingle && !inDouble && i+len(target) <= len(body) && strings.EqualFold(body[i:i+len(target)], target) {
 			if i == 0 || (!isIdentByte(body[i-1]) && body[i-1] != '.') {
 				return true
 			}
@@ -125,8 +124,7 @@ func (r *MacroRegistry) Expand(query string) (string, error) {
 }
 
 func expandSingleMacro(query string, macro QueryMacro) (string, bool, error) {
-	lowerQuery := strings.ToLower(query)
-	target := strings.ToLower(macro.Name) + "("
+	target := macro.Name + "("
 	var out strings.Builder
 	i := 0
 	changed := false
@@ -153,7 +151,7 @@ func expandSingleMacro(query string, macro QueryMacro) (string, bool, error) {
 			i++
 			continue
 		}
-		if !inSingleQuote && !inDoubleQuote && strings.HasPrefix(lowerQuery[i:], target) {
+		if !inSingleQuote && !inDoubleQuote && i+len(target) <= len(query) && strings.EqualFold(query[i:i+len(target)], target) {
 			if i == 0 || (!isIdentByte(query[i-1]) && query[i-1] != '.') {
 				argsStart := i + len(target)
 				argsEnd, args, err := parseMacroCallArgs(query, argsStart)
@@ -183,7 +181,9 @@ func isIdentByte(b byte) bool {
 }
 
 func parseMacroCallArgs(s string, start int) (int, []string, error) {
-	depth := 1
+	parenDepth := 1
+	bracketDepth := 0
+	braceDepth := 0
 	inSingle := false
 	inDouble := false
 	var args []string
@@ -201,18 +201,30 @@ func parseMacroCallArgs(s string, start int) (int, []string, error) {
 		} else if !inSingle && !inDouble {
 			switch c {
 			case '(':
-				depth++
+				parenDepth++
 			case ')':
-				depth--
-				if depth == 0 {
+				parenDepth--
+				if parenDepth == 0 {
 					raw := strings.TrimSpace(s[argStart:i])
 					if raw != "" || len(args) > 0 {
 						args = append(args, raw)
 					}
 					return i, args, nil
 				}
+			case '[':
+				bracketDepth++
+			case ']':
+				if bracketDepth > 0 {
+					bracketDepth--
+				}
+			case '{':
+				braceDepth++
+			case '}':
+				if braceDepth > 0 {
+					braceDepth--
+				}
 			case ',':
-				if depth == 1 {
+				if parenDepth == 1 && bracketDepth == 0 && braceDepth == 0 {
 					args = append(args, strings.TrimSpace(s[argStart:i]))
 					argStart = i + 1
 				}

@@ -155,7 +155,7 @@ func (db *DB) ftsSearchGraph(ctx context.Context, graph *store.GraphState, query
 
 	var documentCount, totalLength uint64
 	var documentFrequency []uint64
-	if opts.Scoring == FTSScoringBM25 {
+	if opts.Scoring == FTSScoringBM25 || opts.MaxQueryTerms > 0 || opts.MaxTermDFRatio > 0 {
 		var err error
 		documentCount, totalLength, documentFrequency, err = ftsBM25CorpusStats(ctx, graph, terms, opts, budget)
 		if err != nil {
@@ -418,7 +418,8 @@ func bm25Score(frequencies, documentFrequency []uint64, documentLength, document
 		if frequency == 0 || documentFrequency[index] == 0 {
 			continue
 		}
-		idf := math.Log(1 + (float64(documentCount-documentFrequency[index])+0.5)/(float64(documentFrequency[index])+0.5))
+		df := min(documentFrequency[index], documentCount)
+		idf := math.Log(1 + (float64(documentCount-df)+0.5)/(float64(df)+0.5))
 		denominator := float64(frequency) + bm25K1*(1-bm25B+bm25B*float64(documentLength)/averageLength)
 		score += idf * float64(frequency) * (bm25K1 + 1) / denominator
 	}

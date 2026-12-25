@@ -402,36 +402,61 @@ func (plan *queryPlan) indexedNodeCompositeRangeIDs(tx *Tx, pattern nodePattern,
 	return nil, false, nil
 }
 
+// isConstantInExpr reports whether expr is a row-independent IN list expression
+// (literal, parameter, or list literal of literals/parameters) safe to evaluate
+// before scanning rows.
+func isConstantInExpr(expr valueExpr) bool {
+	switch e := expr.(type) {
+	case literalExpr, paramExpr:
+		return true
+	case listLiteralExpr:
+		for _, item := range e.Items {
+			switch item.(type) {
+			case literalExpr, paramExpr:
+			default:
+				return false
+			}
+		}
+		return true
+	default:
+		return false
+	}
+}
+
 // indexedNodeInOrRangeIDs resolves multi-key IN ($list) and single-property
 // ordered range / prefix scans when no equality index was selected.
 func (plan *queryPlan) indexedNodeInOrRangeIDs(tx *Tx, pattern nodePattern, params map[string]any, limit uint, budget *queryBudget) ([]uint64, bool, error) {
 	// 1. Multi-key IN index lookup: WHERE n.prop IN $list
 	for _, clause := range plan.whereClauses {
-		if clause.Kind != whereIn || clause.Var != pattern.Var {
-			continue
-		}
-		val, err := clause.Expr.eval(queryRow{}, params, budget)
-		if err != nil {
-			return nil, false, err
-		}
-		items, ok := val.([]any)
-		if !ok {
-			continue
-		}
-		hasNested := false
-		for _, item := range items {
-			if item != nil && hasNestedNumericValue(item) {
-				hasNested = true
-				break
-			}
-		}
-		if hasNested {
+		if clause.Kind != whereIn || clause.Var != pattern.Var || !isConstantInExpr(clause.Expr) {
 			continue
 		}
 		for _, label := range pattern.Labels {
 			def := store.PropertyIndexDefinition{Scope: label, Property: clause.Property}
 			if !tx.graph.NodeProperties.Has(def) {
 				continue
+			}
+			evalBytesBefore := budget.bytes
+			val, err := clause.Expr.eval(queryRow{}, params, budget)
+			if budget.bytes > evalBytesBefore {
+				budget.releaseTemporary(uint64(budget.bytes - evalBytesBefore))
+			}
+			if err != nil {
+				return nil, false, err
+			}
+			items, ok := val.([]any)
+			if !ok {
+				break
+			}
+			hasNested := false
+			for _, item := range items {
+				if item != nil && hasNestedNumericValue(item) {
+					hasNested = true
+					break
+				}
+			}
+			if hasNested {
+				break
 			}
 			upserts, overlayBytes, err := tx.queryIndexUpserts(true, budget)
 			if err != nil {
@@ -571,7 +596,7 @@ func explainNodeRangeOrInIndexAccess(plan *queryPlan, tx *Tx, node nodePattern, 
 	}
 	// Multi-key IN index
 	for _, clause := range plan.whereClauses {
-		if clause.Kind != whereIn || clause.Var != node.Var {
+		if clause.Kind != whereIn || clause.Var != node.Var || !isConstantInExpr(clause.Expr) {
 			continue
 		}
 		for _, label := range node.Labels {

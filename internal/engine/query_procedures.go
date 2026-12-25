@@ -204,7 +204,25 @@ func (tx *Tx) executeCatalogProcedure(ctx context.Context, proc string, budget *
 			if c := strings.Compare(a["name"].(string), b["name"].(string)); c != 0 {
 				return c
 			}
-			return strings.Compare(a["scope"].(string), b["scope"].(string))
+			if c := strings.Compare(a["scope"].(string), b["scope"].(string)); c != 0 {
+				return c
+			}
+			ap, _ := a["properties"].([]any)
+			bp, _ := b["properties"].([]any)
+			for i := 0; i < len(ap) && i < len(bp); i++ {
+				as, _ := ap[i].(string)
+				bs, _ := bp[i].(string)
+				if c := strings.Compare(as, bs); c != 0 {
+					return c
+				}
+			}
+			if len(ap) < len(bp) {
+				return -1
+			}
+			if len(ap) > len(bp) {
+				return 1
+			}
+			return 0
 		})
 		return QueryResult{Columns: []string{"kind", "name", "scope", "properties"}, Rows: rows}, nil
 	default:
