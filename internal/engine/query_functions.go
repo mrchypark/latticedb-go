@@ -39,6 +39,35 @@ func (expr callExpr) eval(row queryRow, params map[string]any, budget *queryBudg
 		}
 		return nil, nil
 
+	case "rrf":
+		// Reciprocal Rank Fusion: rrf(rank1, rank2, ...) with k=60.0; nil contributes 0.0.
+		if len(expr.Args) == 0 {
+			return nil, fmt.Errorf("rrf requires at least 1 argument")
+		}
+		var score float64
+		for _, arg := range expr.Args {
+			value, err := arg.eval(row, params, budget)
+			if err != nil {
+				return nil, err
+			}
+			if value == nil {
+				continue
+			}
+			var rank float64
+			switch v := value.(type) {
+			case int64:
+				rank = float64(v)
+			case float64:
+				rank = v
+			default:
+				return nil, expr.typeError("a number or null", value)
+			}
+			if rank > 0 {
+				score += 1.0 / (60.0 + rank)
+			}
+		}
+		return score, nil
+
 	case "coalesce":
 		// Unrestricted arity upstream, and later arguments stay unevaluated.
 		for _, arg := range expr.Args {
@@ -879,6 +908,7 @@ var callArities = map[string][2]int{
 	"startNode":     {1, 1},
 	"endNode":       {1, 1},
 	"coalesce":      {0, math.MaxInt},
+	"rrf":           {1, math.MaxInt},
 }
 
 // validateCallExpr rejects unknown functions and wrong argument counts while a

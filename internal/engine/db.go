@@ -1613,6 +1613,9 @@ func (db *DB) queryContext(ctx context.Context, query string, params map[string]
 	if len(query) > maxQueryBytes {
 		return QueryResult{}, fmt.Errorf("%w: query exceeds %d bytes", ErrResourceLimit, maxQueryBytes)
 	}
+	if proc, ok := matchCatalogProcedure(query); ok {
+		return db.executeCatalogProcedure(ctx, proc, opts)
+	}
 	plan, err := db.cachedQueryPlan(query)
 	if err != nil {
 		return QueryResult{}, &QueryError{Stage: QueryErrorStageParse, Err: err}
