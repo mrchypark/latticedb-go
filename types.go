@@ -31,6 +31,10 @@ const (
 	FTSAnalyzerStandard FTSAnalyzer = engine.FTSAnalyzerStandard
 	// FTSAnalyzerEnglishPorter opts direct FTSSearch into English Porter analysis.
 	FTSAnalyzerEnglishPorter FTSAnalyzer = engine.FTSAnalyzerEnglishPorter
+	// FTSAnalyzerCJKBigram opts direct FTSSearch into CJK character-bigram + Latin word analysis.
+	FTSAnalyzerCJKBigram FTSAnalyzer = engine.FTSAnalyzerCJKBigram
+	// FTSAnalyzerTrigram opts direct FTSSearch into character trigram substring analysis.
+	FTSAnalyzerTrigram FTSAnalyzer = engine.FTSAnalyzerTrigram
 )
 
 // VectorNamespace identifies one derived vector index and its eligible nodes.

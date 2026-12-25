@@ -1,10 +1,12 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 
 	"github.com/mrchypark/latticedb-go/internal/search"
 	"github.com/mrchypark/latticedb-go/internal/store"
@@ -26,6 +28,8 @@ type FTSAnalyzer uint8
 const (
 	FTSAnalyzerStandard FTSAnalyzer = iota
 	FTSAnalyzerEnglishPorter
+	FTSAnalyzerCJKBigram
+	FTSAnalyzerTrigram
 )
 
 const (
@@ -37,10 +41,61 @@ func validateFTSSearchScoring(opts FTSSearchOptions) error {
 	if opts.Scoring != FTSScoringFrequency && opts.Scoring != FTSScoringBM25 {
 		return fmt.Errorf("%w: invalid FTS scoring mode", ErrInvalidArgument)
 	}
-	if opts.Analyzer != FTSAnalyzerStandard && opts.Analyzer != FTSAnalyzerEnglishPorter {
+	switch opts.Analyzer {
+	case FTSAnalyzerStandard, FTSAnalyzerEnglishPorter, FTSAnalyzerCJKBigram, FTSAnalyzerTrigram:
+	default:
 		return fmt.Errorf("%w: invalid FTS analyzer", ErrInvalidArgument)
 	}
+	if opts.MaxTermDFRatio < 0 || opts.MaxTermDFRatio > 1 {
+		return fmt.Errorf("%w: MaxTermDFRatio must be in [0, 1]", ErrInvalidArgument)
+	}
 	return nil
+}
+
+// pruneQueryTermsByDF drops ubiquitous terms exceeding MaxTermDFRatio and keeps
+// at most MaxQueryTerms rarest (lowest-DF) terms with deterministic tie-breaking.
+func pruneQueryTermsByDF(terms []string, df []uint64, docCount uint64, opts FTSSearchOptions) ([]string, []uint64) {
+	if len(terms) == 0 || (opts.MaxQueryTerms == 0 && opts.MaxTermDFRatio == 0) {
+		return terms, df
+	}
+	type rankedTerm struct {
+		idx  int
+		term string
+		df   uint64
+	}
+	candidates := make([]rankedTerm, 0, len(terms))
+	for i, term := range terms {
+		termDF := uint64(0)
+		if i < len(df) {
+			termDF = df[i]
+		}
+		if opts.MaxTermDFRatio > 0 && docCount > 0 {
+			ratio := float32(termDF) / float32(docCount)
+			if ratio > opts.MaxTermDFRatio {
+				continue
+			}
+		}
+		candidates = append(candidates, rankedTerm{idx: i, term: term, df: termDF})
+	}
+	if opts.MaxQueryTerms > 0 && uint32(len(candidates)) > opts.MaxQueryTerms {
+		slices.SortFunc(candidates, func(a, b rankedTerm) int {
+			if c := cmp.Compare(a.df, b.df); c != 0 {
+				return c
+			}
+			return cmp.Compare(a.idx, b.idx)
+		})
+		candidates = candidates[:opts.MaxQueryTerms]
+		slices.SortFunc(candidates, func(a, b rankedTerm) int {
+			return cmp.Compare(a.idx, b.idx)
+		})
+	}
+	outTerms := make([]string, len(candidates))
+	outDF := make([]uint64, len(candidates))
+	for i, c := range candidates {
+		outTerms[i] = c.term
+		outDF[i] = c.df
+	}
+	return outTerms, outDF
 }
 
 func (db *DB) ftsSearchBM25Context(ctx context.Context, query string, opts FTSSearchOptions) ([]FTSSearchResult, error) {
@@ -108,6 +163,10 @@ func (db *DB) ftsSearchGraph(ctx context.Context, graph *store.GraphState, query
 		}
 		if documentCount == 0 || totalLength == 0 {
 			return nil, nil
+		}
+		terms, documentFrequency = pruneQueryTermsByDF(terms, documentFrequency, documentCount, opts)
+		if len(terms) == 0 {
+			return []FTSSearchResult{}, nil
 		}
 	}
 	limit := uint64(opts.Limit)
@@ -203,14 +262,21 @@ func ftsBM25CorpusStats(ctx context.Context, graph *store.GraphState, terms []st
 	return documentCount, totalLength, frequencies, budget.check()
 }
 
-func ftsAnalyzeQuery(ctx context.Context, query string, analyzer FTSAnalyzer, budget *directSearchBudget) ([]string, uint64, error) {
-	var tokens []string
-	var err error
-	if analyzer == FTSAnalyzerEnglishPorter {
-		tokens, err = search.AnalyzeEnglishPorterContextWithLimit(ctx, query, budget.maxBytes-budget.bytes)
-	} else {
-		tokens, err = search.TokenizeContextWithLimit(ctx, query, budget.maxBytes-budget.bytes)
+func ftsAnalyzeText(ctx context.Context, text string, analyzer FTSAnalyzer, maxBytes uint64) ([]string, error) {
+	switch analyzer {
+	case FTSAnalyzerEnglishPorter:
+		return search.AnalyzeEnglishPorterContextWithLimit(ctx, text, maxBytes)
+	case FTSAnalyzerCJKBigram:
+		return search.AnalyzeCJKBigram(ctx, text, maxBytes)
+	case FTSAnalyzerTrigram:
+		return search.AnalyzeTrigram(ctx, text, maxBytes)
+	default:
+		return search.TokenizeContextWithLimit(ctx, text, maxBytes)
 	}
+}
+
+func ftsAnalyzeQuery(ctx context.Context, query string, analyzer FTSAnalyzer, budget *directSearchBudget) ([]string, uint64, error) {
+	tokens, err := ftsAnalyzeText(ctx, query, analyzer, budget.maxBytes-budget.bytes)
 	if errors.Is(err, search.ErrTokenizationLimit) {
 		return nil, 0, fmt.Errorf("%w: search query exceeds memory budget", ErrResourceLimit)
 	}
@@ -237,7 +303,7 @@ func ftsRecordTokens(ctx context.Context, record *store.FTSRecord, analyzer FTSA
 	if err := budget.add(max(uint64(1), (uint64(len(record.Text))+63)/64)); err != nil {
 		return nil, 0, err
 	}
-	tokens, err := search.AnalyzeEnglishPorterContextWithLimit(ctx, record.Text, budget.maxBytes-budget.bytes)
+	tokens, err := ftsAnalyzeText(ctx, record.Text, analyzer, budget.maxBytes-budget.bytes)
 	if errors.Is(err, search.ErrTokenizationLimit) {
 		return nil, 0, fmt.Errorf("%w: FTS analyzer scratch exceeds memory budget", ErrResourceLimit)
 	}

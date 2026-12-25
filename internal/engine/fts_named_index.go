@@ -150,13 +150,7 @@ func scanNamedFTSDefinition(ctx context.Context, graph *store.GraphState, def FT
 			return nil, 0, err
 		}
 		maxBytes := budget.maxBytes - budget.bytes
-		var tokens []string
-		var err error
-		if opts.Analyzer == FTSAnalyzerEnglishPorter {
-			tokens, err = search.AnalyzeEnglishPorterContextWithLimit(ctx, text, maxBytes)
-		} else {
-			tokens, err = search.TokenizeContextWithLimit(ctx, text, maxBytes)
-		}
+		tokens, err := ftsAnalyzeText(ctx, text, opts.Analyzer, maxBytes)
 		if errors.Is(err, search.ErrTokenizationLimit) {
 			return nil, 0, fmt.Errorf("%w: scoped FTS tokenization exceeds memory budget", ErrResourceLimit)
 		}
@@ -203,6 +197,11 @@ func scanNamedFTSDefinition(ctx context.Context, graph *store.GraphState, def FT
 			return nil
 		}); err != nil {
 			return err
+		}
+		terms, df = pruneQueryTermsByDF(terms, df, documentCount, opts)
+		if len(terms) == 0 {
+			*out = []FTSIndexSearchResult{}
+			return nil
 		}
 	}
 	capacity := int(limit)

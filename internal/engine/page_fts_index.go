@@ -594,6 +594,9 @@ func indexDeclaredEdgeRecord(ctx context.Context, page *store.PageGraph, def FTS
 func uniqueIDs(ids []uint64) []uint64 { slices.Sort(ids); return slices.Compact(ids) }
 
 func (db *DB) pageIndexedFTSSearch(ctx context.Context, graph *store.GraphState, query string, opts FTSSearchOptions, budget *directSearchBudget) ([]FTSSearchResult, bool, error) {
+	if opts.Analyzer == FTSAnalyzerCJKBigram || opts.Analyzer == FTSAnalyzerTrigram {
+		return nil, false, nil
+	}
 	page := graph.PageBase
 	if page == nil || !page.SearchIndexesCurrent {
 		return nil, false, nil
@@ -843,6 +846,21 @@ func collectPageFTSResults(ctx context.Context, page *store.PageGraph, index str
 			}
 			if count != 0 {
 				df[i]++
+			}
+		}
+	}
+	if opts.MaxQueryTerms > 0 || opts.MaxTermDFRatio > 0 {
+		keptTerms, _ := pruneQueryTermsByDF(terms, df, stats.Documents, opts)
+		keptSet := make(map[string]struct{}, len(keptTerms))
+		for _, kt := range keptTerms {
+			keptSet[kt] = struct{}{}
+		}
+		for i, t := range terms {
+			if _, ok := keptSet[t]; !ok {
+				df[i] = 0
+				for _, doc := range docs {
+					doc.frequencies[i] = 0
+				}
 			}
 		}
 	}
