@@ -392,7 +392,7 @@ func (plan *queryPlan) indexedNodeCompositeRangeIDs(tx *Tx, pattern nodePattern,
 				}
 				slices.Sort(ids)
 				ids = slices.Compact(ids)
-				if limit != ^uint(0) && len(plan.whereClauses) <= 2 && len(plan.orderClauses) == 0 && len(pattern.Labels) == 1 && len(pattern.Properties) == 0 && len(pattern.PropertyExprs) == 0 && uint(len(ids)) > limit {
+				if limit != ^uint(0) && !store.PropertyRangeHasTruncatedBound(partVal, opts) && len(plan.whereClauses) <= 2 && len(plan.orderClauses) == 0 && len(pattern.Labels) == 1 && len(pattern.Properties) == 0 && len(pattern.PropertyExprs) == 0 && uint(len(ids)) > limit {
 					ids = ids[:limit]
 				}
 				return ids, true, nil
@@ -535,7 +535,7 @@ func (plan *queryPlan) indexedNodeInOrRangeIDs(tx *Tx, pattern nodePattern, para
 				continue
 			}
 			opts.Descending = plan.rangeOrderDescending(pattern.Var, clause.Property)
-			if limit != ^uint(0) && len(plan.whereClauses) == 1 && len(plan.orderClauses) == 0 && len(pattern.Labels) == 1 && len(pattern.Properties) == 0 && len(pattern.PropertyExprs) == 0 {
+			if limit != ^uint(0) && !store.PropertyRangeHasTruncatedBound(nil, opts) && len(plan.whereClauses) == 1 && len(plan.orderClauses) == 0 && len(pattern.Labels) == 1 && len(pattern.Properties) == 0 && len(pattern.PropertyExprs) == 0 {
 				opts.Limit = limit
 			}
 			upserts, overlayBytes, err := tx.queryIndexUpserts(true, budget)

@@ -186,6 +186,26 @@ func PropertyRangeKeyBounds(basePrefix []byte, opts PropertyRangeOptions) (start
 	return propertyRangeKeyBounds(basePrefix, opts)
 }
 
+// PropertyRangeHasTruncatedBound reports whether any bound in opts (or an
+// optional composite partition value) meets or exceeds the 512-byte range-key
+// prefix cap, meaning index results are a conservative superset that must not
+// be truncated by LIMIT before exact post-filtering.
+func PropertyRangeHasTruncatedBound(partitionValue any, opts PropertyRangeOptions) bool {
+	if boundTruncated(partitionValue) {
+		return true
+	}
+	if opts.HasPrefix && len(opts.Prefix) >= maxSortableRawBytes {
+		return true
+	}
+	if opts.HasMin && boundTruncated(opts.Min) {
+		return true
+	}
+	if opts.HasMax && boundTruncated(opts.Max) {
+		return true
+	}
+	return false
+}
+
 func boundTruncated(value any) bool {
 	switch v := value.(type) {
 	case string:

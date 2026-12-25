@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"unicode"
 )
 
 // QueryMacro defines a deterministic, non-recursive Cypher scalar macro that
@@ -176,8 +175,12 @@ func expandSingleMacro(query string, macro QueryMacro) (string, bool, error) {
 	return out.String(), changed, nil
 }
 
+func isIdentStartByte(b byte) bool {
+	return b == '_' || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
 func isIdentByte(b byte) bool {
-	return b == '_' || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+	return isIdentStartByte(b) || (b >= '0' && b <= '9')
 }
 
 func parseMacroCallArgs(s string, start int) (int, []string, error) {
@@ -243,6 +246,7 @@ func substituteMacroParams(body string, params, args []string) string {
 	i := 0
 	inSingle := false
 	inDouble := false
+	inBacktick := false
 	for i < len(body) {
 		ch := body[i]
 		if ch == '\\' && (inSingle || inDouble) && i+1 < len(body) {
@@ -251,21 +255,26 @@ func substituteMacroParams(body string, params, args []string) string {
 			i += 2
 			continue
 		}
-		if ch == '\'' && !inDouble {
+		if ch == '\'' && !inDouble && !inBacktick {
 			inSingle = !inSingle
 			out.WriteByte(ch)
 			i++
 			continue
 		}
-		if ch == '"' && !inSingle {
+		if ch == '"' && !inSingle && !inBacktick {
 			inDouble = !inDouble
 			out.WriteByte(ch)
 			i++
 			continue
 		}
-		if !inSingle && !inDouble {
-			r := rune(ch)
-			if unicode.IsLetter(r) || r == '_' {
+		if ch == '`' && !inSingle && !inDouble {
+			inBacktick = !inBacktick
+			out.WriteByte(ch)
+			i++
+			continue
+		}
+		if !inSingle && !inDouble && !inBacktick {
+			if isIdentStartByte(ch) {
 				precededByDot := i > 0 && body[i-1] == '.'
 				start := i
 				for i < len(body) && isIdentByte(body[i]) {
