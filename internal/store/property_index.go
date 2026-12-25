@@ -15,8 +15,9 @@ import (
 )
 
 type PropertyIndexDefinition struct {
-	Scope    string
-	Property string
+	Scope             string
+	Property          string
+	SecondaryProperty string
 }
 
 type propertyValueKey struct {
@@ -30,15 +31,20 @@ type propertyIndexData struct {
 	values       ShardMap[map[propertyValueKey]propertyPosting]
 	clonedHashes map[uint64]struct{}
 	clonedValues map[propertyValueKey]struct{}
+	rangeValues  map[string]propertyPosting
+	rangeCloned  bool
 }
 
 type PropertyIndexes struct {
-	definitions map[PropertyIndexDefinition]propertyIndexData
-	page        *pagePropertyBackend
-	added       map[PropertyIndexDefinition]map[propertyValueKey]propertyPosting
-	removed     map[PropertyIndexDefinition]map[propertyValueKey]propertyPosting
-	rootCloned  bool
-	cloned      map[PropertyIndexDefinition]struct{}
+	definitions  map[PropertyIndexDefinition]propertyIndexData
+	page         *pagePropertyBackend
+	added        map[PropertyIndexDefinition]map[propertyValueKey]propertyPosting
+	removed      map[PropertyIndexDefinition]map[propertyValueKey]propertyPosting
+	rangeAdded   map[PropertyIndexDefinition]map[string]propertyPosting
+	rangeRemoved map[PropertyIndexDefinition]map[string]propertyPosting
+	hasComposite bool
+	rootCloned   bool
+	cloned       map[PropertyIndexDefinition]struct{}
 }
 
 func NewPropertyIndexes() PropertyIndexes {
@@ -48,7 +54,15 @@ func NewPropertyIndexes() PropertyIndexes {
 // Fork creates a writable child of an immutable source generation, matching
 // PagedMap and ShardMap: keep the source unchanged while the child is in use.
 func (indexes PropertyIndexes) Fork() PropertyIndexes {
-	return PropertyIndexes{definitions: indexes.definitions, page: indexes.page, added: forkPropertyDeltas(indexes.added), removed: forkPropertyDeltas(indexes.removed)}
+	return PropertyIndexes{
+		definitions:  indexes.definitions,
+		page:         indexes.page,
+		added:        forkPropertyDeltas(indexes.added),
+		removed:      forkPropertyDeltas(indexes.removed),
+		rangeAdded:   forkPropertyRangeDeltas(indexes.rangeAdded),
+		rangeRemoved: forkPropertyRangeDeltas(indexes.rangeRemoved),
+		hasComposite: indexes.hasComposite,
+	}
 }
 
 func forkPropertyDeltas(source map[PropertyIndexDefinition]map[propertyValueKey]propertyPosting) map[PropertyIndexDefinition]map[propertyValueKey]propertyPosting {
@@ -92,11 +106,18 @@ func (indexes PropertyIndexes) DefinitionsFor(scopes []string, properties Proper
 		if len(scopes) == 0 || properties.Len() == 0 {
 			return
 		}
-		if indexes.Len() <= properties.Len() {
+		if indexes.hasComposite || indexes.Len() <= properties.Len() {
 			for definition := range indexes.Definitions() {
 				if slices.Contains(scopes, definition.Scope) {
-					if _, ok := properties.Lookup(definition.Property); ok && !yield(definition) {
-						return
+					if _, ok := properties.Lookup(definition.Property); ok {
+						if definition.SecondaryProperty != "" {
+							if _, ok2 := properties.Lookup(definition.SecondaryProperty); !ok2 {
+								continue
+							}
+						}
+						if !yield(definition) {
+							return
+						}
 					}
 				}
 			}
@@ -119,6 +140,9 @@ func (indexes *PropertyIndexes) Create(definition PropertyIndexDefinition) bool 
 	}
 	indexes.cloneRoot()
 	indexes.definitions[definition] = propertyIndexData{values: NewShardMap[map[propertyValueKey]propertyPosting]()}
+	if definition.SecondaryProperty != "" {
+		indexes.hasComposite = true
+	}
 	if indexes.page != nil {
 		return true
 	}
@@ -134,6 +158,8 @@ func (indexes *PropertyIndexes) Drop(definition PropertyIndexDefinition) bool {
 	delete(indexes.definitions, definition)
 	delete(indexes.added, definition)
 	delete(indexes.removed, definition)
+	delete(indexes.rangeAdded, definition)
+	delete(indexes.rangeRemoved, definition)
 	delete(indexes.cloned, definition)
 	return true
 }
@@ -156,6 +182,9 @@ func (indexes *PropertyIndexes) Add(definition PropertyIndexDefinition, value an
 		}
 		indexes.changeDelta(indexes.removed, definition, key, id, false)
 		indexes.changeDelta(indexes.added, definition, key, id, true)
+		if encoded, ok := EncodeSortablePropertyValue(value); ok {
+			indexes.changeRangeDelta(definition, string(encoded), id, true)
+		}
 		return nil
 	}
 	hashed := hashPropertyValueKey(key)
@@ -167,6 +196,9 @@ func (indexes *PropertyIndexes) Add(definition PropertyIndexDefinition, value an
 	}
 	list.add(id)
 	bucket[key] = list
+	if encoded, ok := EncodeSortablePropertyValue(value); ok {
+		data.addRange(string(encoded), id)
+	}
 	indexes.definitions[definition] = data
 	return nil
 }
@@ -189,6 +221,9 @@ func (indexes *PropertyIndexes) Remove(definition PropertyIndexDefinition, value
 		}
 		indexes.changeDelta(indexes.added, definition, key, id, false)
 		indexes.changeDelta(indexes.removed, definition, key, id, true)
+		if encoded, ok := EncodeSortablePropertyValue(value); ok {
+			indexes.changeRangeDelta(definition, string(encoded), id, false)
+		}
 		return nil
 	}
 	hashed := hashPropertyValueKey(key)
@@ -213,6 +248,9 @@ func (indexes *PropertyIndexes) Remove(definition PropertyIndexDefinition, value
 		}
 	} else {
 		bucket[key] = list
+	}
+	if encoded, ok := EncodeSortablePropertyValue(value); ok {
+		data.removeRange(string(encoded), id)
 	}
 	indexes.definitions[definition] = data
 	return nil
@@ -425,6 +463,7 @@ func (indexes *PropertyIndexes) writableDefinition(definition PropertyIndexDefin
 		data.values = data.values.Fork()
 		data.clonedHashes = nil
 		data.clonedValues = nil
+		data.rangeCloned = false
 		indexes.definitions[definition] = data
 		indexes.cloned[definition] = struct{}{}
 	}

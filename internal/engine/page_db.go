@@ -329,6 +329,7 @@ func openPageDB(ctx context.Context, path string, files store.DatabaseFiles, loc
 		generationLeases: map[*store.GraphState]*generationRetention{}, activeTransactions: map[*Tx]time.Time{}, activeLeases: map[*GenerationLease]time.Time{}, writerWaits: map[uint64]time.Time{},
 		queryCache: map[string]*queryPlan{}, streamNotify: map[string]*streamSubscription{}, fullSync: opts.Durability == DurabilityFull,
 	}
+	graph.PageVectorNodeCache = &pageVectorGenCache{}
 	db.checkpointAttemptCond.L = &db.checkpointWorkerMu
 	if opts.BackupDirectory != "" {
 		if opts.ReadOnly {
@@ -343,6 +344,7 @@ func openPageDB(ctx context.Context, path string, files store.DatabaseFiles, loc
 			if e == nil {
 				e = clearPageArchiveBasePending(pages, &read, &graph, &catalog, opts.VectorM, namespaces)
 				if e == nil {
+					graph.PageVectorNodeCache = &pageVectorGenCache{}
 					db.graph = graph
 					db.commitID = catalog.CommitID
 				}
@@ -530,6 +532,7 @@ func (tx *Tx) publishPageCommitLocked(ctx context.Context, write *pagestore.Tx, 
 	graph.VectorIndexM = old.VectorIndexM
 	graph.VectorNamespaces = old.VectorNamespaces
 	graph.FTSProperties = old.FTSProperties
+	graph.PageVectorNodeCache = &pageVectorGenCache{}
 	db.graph = graph
 	db.commitID = catalog.CommitID
 	if archive := db.backupArchive; archive != nil {

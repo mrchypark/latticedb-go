@@ -13,11 +13,14 @@ type VectorIndexMode uint8
 type FTSScoring = engine.FTSScoring
 type FTSAnalyzer = engine.FTSAnalyzer
 
-// VectorMetric identifies the distance metric used by a vector namespace.
-// L2 is currently the only supported metric.
+// VectorMetric identifies the distance metric used by vector search and namespaces.
 type VectorMetric = engine.VectorMetric
 
-const VectorMetricL2 VectorMetric = engine.VectorMetricL2
+const (
+	VectorMetricL2         VectorMetric = engine.VectorMetricL2
+	VectorMetricCosine     VectorMetric = engine.VectorMetricCosine
+	VectorMetricDotProduct VectorMetric = engine.VectorMetricDotProduct
+)
 
 const (
 	// FTSScoringFrequency preserves the legacy direct-search term-frequency ranking.
@@ -28,6 +31,10 @@ const (
 	FTSAnalyzerStandard FTSAnalyzer = engine.FTSAnalyzerStandard
 	// FTSAnalyzerEnglishPorter opts direct FTSSearch into English Porter analysis.
 	FTSAnalyzerEnglishPorter FTSAnalyzer = engine.FTSAnalyzerEnglishPorter
+	// FTSAnalyzerCJKBigram opts direct FTSSearch into CJK character-bigram + Latin word analysis.
+	FTSAnalyzerCJKBigram FTSAnalyzer = engine.FTSAnalyzerCJKBigram
+	// FTSAnalyzerTrigram opts direct FTSSearch into character trigram substring analysis.
+	FTSAnalyzerTrigram FTSAnalyzer = engine.FTSAnalyzerTrigram
 )
 
 // VectorNamespace identifies one derived vector index and its eligible nodes.
@@ -201,6 +208,13 @@ type VectorSearchOptions struct {
 	// Namespace selects an explicitly configured vector namespace. Nil preserves
 	// the legacy global vector behavior.
 	Namespace *VectorNamespace
+	// Metric selects the distance function (L2, Cosine, DotProduct). Zero defaults
+	// to Namespace.Metric when Namespace is set, or VectorMetricL2 otherwise.
+	Metric VectorMetric
+	// AllowedNodeIDs restricts search candidates before top-K selection.
+	AllowedNodeIDs []NodeID
+	// Filter restricts search candidates via a callback evaluated before top-K selection.
+	Filter func(NodeID) bool
 }
 
 type FTSSearchOptions struct {
@@ -213,6 +227,14 @@ type FTSSearchOptions struct {
 	Scoring FTSScoring
 	// Analyzer selects direct FTSSearch analysis. Zero preserves stored tokens.
 	Analyzer FTSAnalyzer
+	// AllowedNodeIDs restricts search candidates before top-K selection.
+	AllowedNodeIDs []NodeID
+	// Filter restricts search candidates via a callback evaluated before top-K selection.
+	Filter func(NodeID) bool
+	// MaxQueryTerms prunes high-DF query terms to at most this many rarest terms when > 0.
+	MaxQueryTerms uint32
+	// MaxTermDFRatio prunes query terms whose corpus DF/N ratio exceeds this threshold when > 0.
+	MaxTermDFRatio float32
 }
 
 // StreamReadOptions limits records and their logical size. On disk, MaxBytes

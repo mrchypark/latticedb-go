@@ -92,7 +92,7 @@ func TestPublicVectorNamespaceOpenValidation(t *testing.T) {
 	}{
 		{name: "property", namespace: latticedb.VectorNamespace{Dimensions: 2}, want: latticedb.ErrInvalidArgument},
 		{name: "scope", namespace: latticedb.VectorNamespace{Property: "embedding", Scope: string([]byte{0xff}), Dimensions: 2}},
-		{name: "metric", namespace: latticedb.VectorNamespace{Property: "embedding", Dimensions: 2, Metric: latticedb.VectorMetric(1)}, want: latticedb.ErrUnsupportedOption},
+		{name: "metric", namespace: latticedb.VectorNamespace{Property: "embedding", Dimensions: 2, Metric: latticedb.VectorMetric(99)}, want: latticedb.ErrUnsupportedOption},
 		{name: "dimensions", namespace: latticedb.VectorNamespace{Property: "embedding", Dimensions: 3}},
 		{name: "normalized duplicate", namespace: latticedb.VectorNamespace{Property: "embedding", Dimensions: 0}, want: latticedb.ErrInvalidArgument},
 	} {

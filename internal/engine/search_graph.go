@@ -12,21 +12,43 @@ import (
 )
 
 type SearchGraphFTS struct {
-	Text     string
-	Scoring  FTSScoring
-	Analyzer FTSAnalyzer
+	Text           string
+	IndexName      string
+	Scoring        FTSScoring
+	Analyzer       FTSAnalyzer
+	Boost          float32
+	AllowedNodeIDs []uint64
+	Filter         func(uint64) bool
 }
 
 type SearchGraphVector struct {
-	Embedding   []float32
-	Namespace   *VectorNamespace
-	Approximate bool
-	EfSearch    uint16
+	Embedding      []float32
+	Namespace      *VectorNamespace
+	Metric         VectorMetric
+	Approximate    bool
+	EfSearch       uint16
+	Boost          float32
+	AllowedNodeIDs []uint64
+	Filter         func(uint64) bool
 }
 
+type SearchGraphDirection uint8
+
+const (
+	SearchGraphOutgoing SearchGraphDirection = 0
+	SearchGraphIncoming SearchGraphDirection = 1
+	SearchGraphBoth     SearchGraphDirection = 2
+)
+
 type SearchGraphExpansion struct {
-	EdgeType    string
-	TargetLabel string
+	EdgeType         string
+	EdgeTypes        []string
+	TargetLabel      string
+	Direction        SearchGraphDirection
+	MaxHops          uint8
+	MaxPerNodeFanout uint32
+	SeedNodeIDs      []uint64
+	Boost            float32
 }
 
 type SearchGraphOptions struct {
@@ -35,14 +57,25 @@ type SearchGraphOptions struct {
 	Expand                     *SearchGraphExpansion
 	CandidateK, ResultK        uint32
 	MaxRows, MaxWork, MaxBytes uint64
+	RRFK                       float32
+	MMRLambda                  float32
+	AnchorNodeID               uint64
+	AnchorMaxHops              uint8
+	AnchorWeight               float32
+	AllowedNodeIDs             []uint64
+	Filter                     func(uint64) bool
 }
 
 type SearchGraphMetric string
 
 const (
-	SearchGraphFrequency SearchGraphMetric = "fts_frequency"
-	SearchGraphBM25      SearchGraphMetric = "fts_bm25"
-	SearchGraphL2        SearchGraphMetric = "vector_l2"
+	SearchGraphFrequency  SearchGraphMetric = "fts_frequency"
+	SearchGraphBM25       SearchGraphMetric = "fts_bm25"
+	SearchGraphL2         SearchGraphMetric = "vector_l2"
+	SearchGraphCosine     SearchGraphMetric = "vector_cosine"
+	SearchGraphDotProduct SearchGraphMetric = "vector_dot"
+	SearchGraphRRF        SearchGraphMetric = "hybrid_rrf"
+	SearchGraphGraph      SearchGraphMetric = "graph_expansion"
 )
 
 type SearchGraphRankDirection string
@@ -55,6 +88,13 @@ const (
 type SearchGraphRow struct {
 	NodeID, TargetID, EdgeID uint64
 	Value                    float32
+	Hop                      uint8
+	ConvergentPaths          uint32
+	AnchorDistance           int32
+	HasAnchorDistance        bool
+	FTSScore                 float32
+	VectorScore              float32
+	GraphScore               float32
 }
 
 type SearchGraphResult struct {
@@ -85,11 +125,17 @@ func (tx *Tx) SearchGraphContext(ctx context.Context, opts SearchGraphOptions) (
 	if !tx.readOnly {
 		return SearchGraphResult{}, fmt.Errorf("%w: search composition requires a read-only transaction", ErrUnsupportedOption)
 	}
-	if (opts.FTS == nil) == (opts.Vector == nil) || opts.CandidateK == 0 || opts.ResultK == 0 {
-		return SearchGraphResult{}, fmt.Errorf("%w: supply one search source and nonzero CandidateK and ResultK", ErrInvalidArgument)
+	if opts.ResultK == 0 {
+		return SearchGraphResult{}, fmt.Errorf("%w: supply nonzero ResultK", ErrInvalidArgument)
 	}
 	if opts.ResultK > maxSearchResults {
 		return SearchGraphResult{}, fmt.Errorf("%w: graph result limit exceeds %d", ErrResourceLimit, maxSearchResults)
+	}
+	if opts.needsHybridEngine() {
+		return tx.searchGraphHybrid(ctx, opts)
+	}
+	if (opts.FTS == nil) == (opts.Vector == nil) || opts.CandidateK == 0 {
+		return SearchGraphResult{}, fmt.Errorf("%w: supply one search source and nonzero CandidateK and ResultK", ErrInvalidArgument)
 	}
 	budget, err := newDirectSearchBudget(ctx, opts.MaxWork, opts.MaxBytes, opts.CandidateK)
 	if err != nil {
@@ -155,13 +201,36 @@ func (tx *Tx) SearchGraphContext(ctx context.Context, opts SearchGraphOptions) (
 	}
 
 	if opts.FTS != nil {
-		ftsOpts := FTSSearchOptions{Limit: opts.CandidateK, Scoring: opts.FTS.Scoring, Analyzer: opts.FTS.Analyzer}
+		allowedIDs, emptyAllow := combineAllowedNodeIDs(opts.AllowedNodeIDs, opts.FTS.AllowedNodeIDs)
+		filter := combineNodeFilters(opts.Filter, opts.FTS.Filter)
+		if emptyAllow {
+			filter = func(uint64) bool { return false }
+		}
+		ftsOpts := FTSSearchOptions{
+			Limit:          opts.CandidateK,
+			Scoring:        opts.FTS.Scoring,
+			Analyzer:       opts.FTS.Analyzer,
+			AllowedNodeIDs: allowedIDs,
+			Filter:         filter,
+		}
 		if err := validateFTSSearchScoring(ftsOpts); err != nil {
 			return SearchGraphResult{}, err
 		}
-		matches, err := tx.db.ftsSearchGraph(ctx, tx.graph, opts.FTS.Text, ftsOpts, budget)
-		if err != nil {
-			return SearchGraphResult{}, pageStorageOpenError(err)
+		var matches []FTSSearchResult
+		if opts.FTS.IndexName != "" {
+			named, err := ftsSearchNamedIndexGraph(ctx, tx.graph, opts.FTS.IndexName, opts.FTS.Text, ftsOpts, budget)
+			if err != nil {
+				return SearchGraphResult{}, pageStorageOpenError(err)
+			}
+			matches = make([]FTSSearchResult, len(named))
+			for i, m := range named {
+				matches[i] = FTSSearchResult{NodeID: m.EntityID, Score: m.Score}
+			}
+		} else {
+			matches, err = tx.db.ftsSearchGraph(ctx, tx.graph, opts.FTS.Text, ftsOpts, budget)
+			if err != nil {
+				return SearchGraphResult{}, pageStorageOpenError(err)
+			}
 		}
 		result.Metric = SearchGraphFrequency
 		if opts.FTS.Scoring == FTSScoringBM25 {
@@ -195,8 +264,18 @@ func (tx *Tx) SearchGraphContext(ctx context.Context, opts SearchGraphOptions) (
 		if err := budget.add(uint64(len(opts.Vector.Embedding))); err != nil {
 			return SearchGraphResult{}, err
 		}
+		allowedIDs, emptyAllow := combineAllowedNodeIDs(opts.AllowedNodeIDs, opts.Vector.AllowedNodeIDs)
+		filter := combineNodeFilters(opts.Filter, opts.Vector.Filter)
+		if emptyAllow {
+			filter = func(uint64) bool { return false }
+		}
 		matches, fallback, err := searchVectorGraph(graph, opts.Vector.Embedding, VectorSearchOptions{
-			K: opts.CandidateK, Exact: !opts.Vector.Approximate, EfSearch: opts.Vector.EfSearch,
+			K:              opts.CandidateK,
+			Exact:          !opts.Vector.Approximate,
+			EfSearch:       opts.Vector.EfSearch,
+			Metric:         opts.Vector.Metric,
+			AllowedNodeIDs: allowedIDs,
+			Filter:         filter,
 		}, budget, tx.db.disableVectorIndex)
 		if err != nil {
 			return SearchGraphResult{}, pageStorageOpenError(err)
@@ -204,7 +283,12 @@ func (tx *Tx) SearchGraphContext(ctx context.Context, opts SearchGraphOptions) (
 		if fallback {
 			tx.db.vectorExactFallbacks.Add(1)
 		}
-		result.Metric, result.Direction = SearchGraphL2, SearchGraphLowerFirst
+		effectiveMetric := opts.Vector.Metric
+		if effectiveMetric == 0 && result.Namespace != nil {
+			effectiveMetric = result.Namespace.Metric
+		}
+		result.Metric = vectorSearchGraphMetric(effectiveMetric)
+		result.Direction = SearchGraphLowerFirst
 		result.Exact = !opts.Vector.Approximate || tx.db.disableVectorIndex || fallback ||
 			(graph.PageBase == nil && graph.VectorIndex.Nodes.Len() == 0)
 		if err := chargeRows(uint64(len(matches))); err != nil {

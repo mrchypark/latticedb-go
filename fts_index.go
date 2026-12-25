@@ -21,7 +21,7 @@ func (db *DB) FTSSearchIndex(name, query string, opts FTSSearchOptions) ([]FTSIn
 	if err != nil {
 		return nil, wrapError(err)
 	}
-	results, err := inner.FTSSearchIndex(name, query, engine.FTSSearchOptions{Limit: opts.Limit, MaxDistance: opts.MaxDistance, MinTermLength: opts.MinTermLength, MaxWork: opts.MaxWork, MaxBytes: opts.MaxBytes, Scoring: opts.Scoring, Analyzer: opts.Analyzer})
+	results, err := inner.FTSSearchIndex(name, query, toEngineFTSSearchOptions(opts))
 	return results, wrapError(err)
 }
 
@@ -31,7 +31,7 @@ func (db *DB) FTSSearchIndexContext(ctx context.Context, name, query string, opt
 	if err != nil {
 		return nil, wrapError(err)
 	}
-	results, err := inner.FTSSearchIndexContext(ctx, name, query, engine.FTSSearchOptions{Limit: opts.Limit, MaxDistance: opts.MaxDistance, MinTermLength: opts.MinTermLength, MaxWork: opts.MaxWork, MaxBytes: opts.MaxBytes, Scoring: opts.Scoring, Analyzer: opts.Analyzer})
+	results, err := inner.FTSSearchIndexContext(ctx, name, query, toEngineFTSSearchOptions(opts))
 	return results, wrapError(err)
 }
 

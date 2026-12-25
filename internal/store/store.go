@@ -441,6 +441,9 @@ type GraphState struct {
 	VectorIndex      VectorIndex
 	VectorTombstones PagedMap[[]float32]
 	VectorNamespaces map[VectorNamespace]VectorNamespaceState
+	// PageVectorNodeCache holds an optional generation-scoped read-only cache of
+	// decoded page HNSW nodes. Never copied by ForkGraphState.
+	PageVectorNodeCache any
 	// VectorNamespace is a transient selector supplied by the caller and is
 	// retained across shallow clones while the namespace map is copied.
 	VectorNamespace *VectorNamespace
@@ -612,8 +615,9 @@ type persistedFTS struct {
 }
 
 type persistedPropertyIndexDefinition struct {
-	Scope    string `json:"scope"`
-	Property string `json:"property"`
+	Scope             string `json:"scope"`
+	Property          string `json:"property"`
+	SecondaryProperty string `json:"secondary_property,omitempty"`
 }
 
 type persistedValue struct {
@@ -714,9 +718,7 @@ func CloneGraphState(graph *GraphState) *GraphState {
 		cloned.NodeProperties.Create(definition)
 		for id, node := range cloned.Nodes.All() {
 			if slices.Contains(node.Labels, definition.Scope) {
-				if value, ok := node.Properties.Lookup(definition.Property); ok {
-					_ = cloned.NodeProperties.Add(definition, value, id)
-				}
+				_ = cloned.NodeProperties.AddProperties(definition, node.Properties, id)
 			}
 		}
 	}
@@ -724,9 +726,7 @@ func CloneGraphState(graph *GraphState) *GraphState {
 		cloned.EdgeProperties.Create(definition)
 		for id, edge := range cloned.Edges.All() {
 			if edge.Type == definition.Scope {
-				if value, ok := edge.Properties.Lookup(definition.Property); ok {
-					_ = cloned.EdgeProperties.Add(definition, value, id)
-				}
+				_ = cloned.EdgeProperties.AddProperties(definition, edge.Properties, id)
 			}
 		}
 	}

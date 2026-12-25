@@ -21,7 +21,10 @@ const (
 	pageEdgeTypes = "edge-types"
 )
 
-const pagePostingTypeTagBytes = 8
+const (
+	pagePostingTypeTagBytes  = 8
+	pagePostingCoveringBytes = 16
+)
 
 func pageStringCRC32(value string) uint32 {
 	checksum := ^uint32(0)
@@ -35,20 +38,41 @@ func pageStringCRC32(value string) uint32 {
 // not allocate, so compiled query patterns can compute it once.
 func PagePostingTypeHash(value string) uint32 { return pageStringCRC32(value) }
 
-func pagePostingTypeValue(kind string, value *[pagePostingTypeTagBytes]byte) {
+func pagePostingCoveringValue(kind string, oppositeID uint64, value *[pagePostingCoveringBytes]byte) {
 	hash := pageStringCRC32(kind)
 	binary.BigEndian.PutUint32(value[:4], hash)
-	binary.BigEndian.PutUint32(value[4:], crc32.ChecksumIEEE(value[:4]))
+	binary.BigEndian.PutUint64(value[4:12], oppositeID)
+	binary.BigEndian.PutUint32(value[12:], crc32.ChecksumIEEE(value[:12]))
+}
+
+func parsePagePostingValue(value []byte) (hasType bool, kindHash uint32, oppositeID uint64, hasOpposite bool, err error) {
+	switch len(value) {
+	case 0:
+		return false, 0, 0, false, nil
+	case pagePostingTypeTagBytes:
+		if binary.BigEndian.Uint32(value[4:]) != crc32.ChecksumIEEE(value[:4]) {
+			return false, 0, 0, false, errors.New("invalid page posting type tag")
+		}
+		return true, binary.BigEndian.Uint32(value[:4]), 0, false, nil
+	case pagePostingCoveringBytes:
+		if binary.BigEndian.Uint32(value[12:]) != crc32.ChecksumIEEE(value[:12]) {
+			return false, 0, 0, false, errors.New("invalid page posting type tag")
+		}
+		return true, binary.BigEndian.Uint32(value[:4]), binary.BigEndian.Uint64(value[4:12]), true, nil
+	default:
+		return false, 0, 0, false, errors.New("invalid page posting type tag")
+	}
 }
 
 func pagePostingTypeMatches(value []byte, kindHash uint32) (bool, error) {
-	if len(value) == 0 {
+	hasType, storedHash, _, _, err := parsePagePostingValue(value)
+	if err != nil {
+		return false, err
+	}
+	if !hasType {
 		return true, nil
 	}
-	if len(value) != pagePostingTypeTagBytes || binary.BigEndian.Uint32(value[4:]) != crc32.ChecksumIEEE(value[:4]) {
-		return false, errors.New("invalid page posting type tag")
-	}
-	return binary.BigEndian.Uint32(value[:4]) == kindHash, nil
+	return storedHash == kindHash, nil
 }
 
 // PageGraph is scoped to one storage transaction. It never caches the graph;
@@ -194,6 +218,105 @@ func (graph *PageGraph) VisitOutgoingTypeHash(ctx context.Context, id uint64, ki
 func (graph *PageGraph) VisitIncomingTypeHash(ctx context.Context, id uint64, kind string, kindHash uint32, visit func(uint64) error) error {
 	return graph.visitTypedIDs(ctx, pageIncoming, id, kind, kindHash, visit)
 }
+
+// HasEdgeType checks membership in the edge-type index without decoding the
+// full edge record or its properties.
+func (graph *PageGraph) HasEdgeType(edgeID uint64, kind string) (bool, error) {
+	return graph.Tx.Has(pageEdgeTypes, pageStringID(kind, edgeID))
+}
+
+func (graph *PageGraph) VisitOutgoingCovering(ctx context.Context, id uint64, visit func(edgeID, oppositeID uint64, hasOpposite bool) error) error {
+	return graph.visitCoveringIDs(ctx, pageOutgoing, id, visit)
+}
+
+func (graph *PageGraph) VisitIncomingCovering(ctx context.Context, id uint64, visit func(edgeID, oppositeID uint64, hasOpposite bool) error) error {
+	return graph.visitCoveringIDs(ctx, pageIncoming, id, visit)
+}
+
+func (graph *PageGraph) VisitOutgoingTypeHashCovering(ctx context.Context, id uint64, kind string, kindHash uint32, visit func(edgeID, oppositeID uint64, hasOpposite bool) error) error {
+	return graph.visitTypedCoveringIDs(ctx, pageOutgoing, id, kind, kindHash, visit)
+}
+
+func (graph *PageGraph) VisitIncomingTypeHashCovering(ctx context.Context, id uint64, kind string, kindHash uint32, visit func(edgeID, oppositeID uint64, hasOpposite bool) error) error {
+	return graph.visitTypedCoveringIDs(ctx, pageIncoming, id, kind, kindHash, visit)
+}
+
+func (graph *PageGraph) visitCoveringIDs(ctx context.Context, bucket string, id uint64, visit func(edgeID, oppositeID uint64, hasOpposite bool) error) error {
+	prefix := pageID(id)
+	return graph.Tx.ScanPairIDsValue(ctx, bucket, prefix, pagePrefixEnd(prefix), func(edgeID uint64, value []byte) error {
+		if err := ValidateEntityID(edgeID); err != nil {
+			return err
+		}
+		_, _, oppositeID, hasOpposite, err := parsePagePostingValue(value)
+		if err != nil {
+			return err
+		}
+		if hasOpposite {
+			if err := ValidateEntityID(oppositeID); err != nil {
+				return err
+			}
+		}
+		return visit(edgeID, oppositeID, hasOpposite)
+	})
+}
+
+func (graph *PageGraph) visitTypedCoveringIDs(ctx context.Context, bucket string, id uint64, kind string, kindHash uint32, visit func(edgeID, oppositeID uint64, hasOpposite bool) error) error {
+	prefix := pageID(id)
+	budget := pageReadBudgetFromContext(ctx)
+	var typeKeyScratch []byte
+	var scratchBytes uint64
+	defer func() {
+		if budget != nil && scratchBytes != 0 {
+			budget.ReleasePageRead(scratchBytes)
+		}
+	}()
+	return graph.Tx.ScanPairIDsValue(ctx, bucket, prefix, pagePrefixEnd(prefix), func(edgeID uint64, value []byte) error {
+		if budget != nil {
+			if err := budget.ReservePageRead(1, 0); err != nil {
+				return err
+			}
+		}
+		if err := ValidateEntityID(edgeID); err != nil {
+			return err
+		}
+		hasType, storedHash, oppositeID, hasOpposite, err := parsePagePostingValue(value)
+		if err != nil {
+			return err
+		}
+		matches := !hasType || storedHash == kindHash
+		if !matches {
+			if typeKeyScratch == nil {
+				scratchBytes = uint64(4 + len(kind) + 8)
+				if budget != nil {
+					if err := budget.ReservePageRead(0, scratchBytes); err != nil {
+						scratchBytes = 0
+						return err
+					}
+				}
+				typeKeyScratch = make([]byte, scratchBytes)
+				binary.BigEndian.PutUint32(typeKeyScratch, uint32(len(kind)))
+				copy(typeKeyScratch[4:], kind)
+			}
+			binary.BigEndian.PutUint64(typeKeyScratch[4+len(kind):], edgeID)
+			indexed, err := graph.Tx.Has(pageEdgeTypes, typeKeyScratch)
+			if err != nil {
+				return err
+			}
+			if indexed {
+				return errors.New("typed posting disagrees with edge type index")
+			}
+			recordTypedPosting(false)
+			return nil
+		}
+		if hasOpposite {
+			if err := ValidateEntityID(oppositeID); err != nil {
+				return err
+			}
+		}
+		recordTypedPosting(true)
+		return visit(edgeID, oppositeID, hasOpposite)
+	})
+}
 func (graph *PageGraph) visitTypedIDs(ctx context.Context, bucket string, id uint64, kind string, kindHash uint32, visit func(uint64) error) error {
 	prefix := pageID(id)
 	budget := pageReadBudgetFromContext(ctx)
@@ -337,15 +460,17 @@ func (graph *PageGraph) PutEdge(edge *EdgeRecord) error {
 	if err := graph.Tx.PutUint64(pageEdges, edge.ID, data); err != nil {
 		return err
 	}
-	var typeTag [pagePostingTypeTagBytes]byte
-	pagePostingTypeValue(edge.Type, &typeTag)
-	if old == nil || old.SourceID != edge.SourceID || old.Type != edge.Type {
-		if err := graph.Tx.PutUint64Pair(pageOutgoing, edge.SourceID, edge.ID, typeTag[:]); err != nil {
+	if old == nil || old.SourceID != edge.SourceID || old.TargetID != edge.TargetID || old.Type != edge.Type {
+		var outTag [pagePostingCoveringBytes]byte
+		pagePostingCoveringValue(edge.Type, edge.TargetID, &outTag)
+		if err := graph.Tx.PutUint64Pair(pageOutgoing, edge.SourceID, edge.ID, outTag[:]); err != nil {
 			return err
 		}
 	}
-	if old == nil || old.TargetID != edge.TargetID || old.Type != edge.Type {
-		if err := graph.Tx.PutUint64Pair(pageIncoming, edge.TargetID, edge.ID, typeTag[:]); err != nil {
+	if old == nil || old.TargetID != edge.TargetID || old.SourceID != edge.SourceID || old.Type != edge.Type {
+		var inTag [pagePostingCoveringBytes]byte
+		pagePostingCoveringValue(edge.Type, edge.SourceID, &inTag)
+		if err := graph.Tx.PutUint64Pair(pageIncoming, edge.TargetID, edge.ID, inTag[:]); err != nil {
 			return err
 		}
 	}

@@ -2906,11 +2906,11 @@ func (accumulator *walAccumulator) apply(delta persistedDelta) error {
 func applyPropertyIndexDelta(definitions *[]persistedPropertyIndexDefinition, creates, drops []persistedPropertyIndexDefinition) error {
 	active := make(map[PropertyIndexDefinition]struct{}, len(*definitions))
 	for _, persisted := range *definitions {
-		definition := PropertyIndexDefinition{Scope: persisted.Scope, Property: persisted.Property}
+		definition := PropertyIndexDefinition{Scope: persisted.Scope, Property: persisted.Property, SecondaryProperty: persisted.SecondaryProperty}
 		active[definition] = struct{}{}
 	}
 	for _, persisted := range drops {
-		definition := PropertyIndexDefinition{Scope: persisted.Scope, Property: persisted.Property}
+		definition := PropertyIndexDefinition{Scope: persisted.Scope, Property: persisted.Property, SecondaryProperty: persisted.SecondaryProperty}
 		if definition.Scope == "" || definition.Property == "" {
 			return errors.New("empty definition")
 		}
@@ -2920,7 +2920,7 @@ func applyPropertyIndexDelta(definitions *[]persistedPropertyIndexDefinition, cr
 		delete(active, definition)
 	}
 	for _, persisted := range creates {
-		definition := PropertyIndexDefinition{Scope: persisted.Scope, Property: persisted.Property}
+		definition := PropertyIndexDefinition{Scope: persisted.Scope, Property: persisted.Property, SecondaryProperty: persisted.SecondaryProperty}
 		if definition.Scope == "" || definition.Property == "" {
 			return errors.New("empty definition")
 		}
@@ -2931,13 +2931,16 @@ func applyPropertyIndexDelta(definitions *[]persistedPropertyIndexDefinition, cr
 	}
 	*definitions = (*definitions)[:0]
 	for definition := range active {
-		*definitions = append(*definitions, persistedPropertyIndexDefinition{Scope: definition.Scope, Property: definition.Property})
+		*definitions = append(*definitions, persistedPropertyIndexDefinition{Scope: definition.Scope, Property: definition.Property, SecondaryProperty: definition.SecondaryProperty})
 	}
 	slices.SortFunc(*definitions, func(left, right persistedPropertyIndexDefinition) int {
 		if order := strings.Compare(left.Scope, right.Scope); order != 0 {
 			return order
 		}
-		return strings.Compare(left.Property, right.Property)
+		if order := strings.Compare(left.Property, right.Property); order != 0 {
+			return order
+		}
+		return strings.Compare(left.SecondaryProperty, right.SecondaryProperty)
 	})
 	return nil
 }
@@ -3144,13 +3147,16 @@ func buildPersistedAppMetadata(metadata *AppMetadata) ([]persistedAppMetadata, e
 func persistedPropertyIndexes(indexes PropertyIndexes) []persistedPropertyIndexDefinition {
 	definitions := make([]persistedPropertyIndexDefinition, 0)
 	for definition := range indexes.Definitions() {
-		definitions = append(definitions, persistedPropertyIndexDefinition{Scope: definition.Scope, Property: definition.Property})
+		definitions = append(definitions, persistedPropertyIndexDefinition{Scope: definition.Scope, Property: definition.Property, SecondaryProperty: definition.SecondaryProperty})
 	}
 	slices.SortFunc(definitions, func(left, right persistedPropertyIndexDefinition) int {
 		if order := strings.Compare(left.Scope, right.Scope); order != 0 {
 			return order
 		}
-		return strings.Compare(left.Property, right.Property)
+		if order := strings.Compare(left.Property, right.Property); order != 0 {
+			return order
+		}
+		return strings.Compare(left.SecondaryProperty, right.SecondaryProperty)
 	})
 	return definitions
 }
@@ -3363,13 +3369,16 @@ func buildPersistedDeltaWithMetadataOwnership(graph *GraphState, nextNodeID, nex
 func persistedPropertyIndexDefinitions(definitions []PropertyIndexDefinition) []persistedPropertyIndexDefinition {
 	persisted := make([]persistedPropertyIndexDefinition, len(definitions))
 	for index, definition := range definitions {
-		persisted[index] = persistedPropertyIndexDefinition{Scope: definition.Scope, Property: definition.Property}
+		persisted[index] = persistedPropertyIndexDefinition{Scope: definition.Scope, Property: definition.Property, SecondaryProperty: definition.SecondaryProperty}
 	}
 	slices.SortFunc(persisted, func(left, right persistedPropertyIndexDefinition) int {
 		if order := strings.Compare(left.Scope, right.Scope); order != 0 {
 			return order
 		}
-		return strings.Compare(left.Property, right.Property)
+		if order := strings.Compare(left.Property, right.Property); order != 0 {
+			return order
+		}
+		return strings.Compare(left.SecondaryProperty, right.SecondaryProperty)
 	})
 	return persisted
 }
@@ -3553,7 +3562,7 @@ func base64SnapshotBytes(length uint64) uint64 {
 }
 
 func propertyIndexSnapshotBytes(definition PropertyIndexDefinition) uint64 {
-	return snapshotAdd(64, snapshotAdd(snapshotMul(uint64(len(definition.Scope)), 6), snapshotMul(uint64(len(definition.Property)), 6)))
+	return snapshotAdd(64, snapshotAdd(snapshotAdd(snapshotMul(uint64(len(definition.Scope)), 6), snapshotMul(uint64(len(definition.Property)), 6)), snapshotMul(uint64(len(definition.SecondaryProperty)), 6)))
 }
 
 func nodeSnapshotBytes(node *NodeRecord) (uint64, error) {
@@ -3755,14 +3764,14 @@ func decodePersistedStateContext(ctx context.Context, snapshot persistedState, m
 		maxEdgeID = max(maxEdgeID, storedEdge.ID)
 	}
 	for _, stored := range snapshot.NodeIndexes {
-		definition := PropertyIndexDefinition{Scope: stored.Scope, Property: stored.Property}
+		definition := PropertyIndexDefinition{Scope: stored.Scope, Property: stored.Property, SecondaryProperty: stored.SecondaryProperty}
 		if definition.Scope == "" || definition.Property == "" {
 			return nil, 0, 0, 0, errors.New("stored node property index has an empty definition")
 		}
 		if !graph.NodeProperties.Create(definition) {
 			return nil, 0, 0, 0, errors.New("duplicate stored node property index")
 		}
-		if err := budget.add(1, uint64(len(definition.Scope)+len(definition.Property))+192); err != nil {
+		if err := budget.add(1, uint64(len(definition.Scope)+len(definition.Property)+len(definition.SecondaryProperty))+192); err != nil {
 			return nil, 0, 0, 0, err
 		}
 		for nodeID := range graph.Labels.All(definition.Scope) {
@@ -3778,20 +3787,20 @@ func decodePersistedStateContext(ctx context.Context, snapshot persistedState, m
 			if err := budget.add(max(uint64(1), valueBytes), snapshotAdd(valueBytes, 192)); err != nil {
 				return nil, 0, 0, 0, err
 			}
-			if err := graph.NodeProperties.Add(definition, value, nodeID); err != nil {
+			if err := graph.NodeProperties.AddProperties(definition, node.Properties, nodeID); err != nil {
 				return nil, 0, 0, 0, err
 			}
 		}
 	}
 	for _, stored := range snapshot.EdgeIndexes {
-		definition := PropertyIndexDefinition{Scope: stored.Scope, Property: stored.Property}
+		definition := PropertyIndexDefinition{Scope: stored.Scope, Property: stored.Property, SecondaryProperty: stored.SecondaryProperty}
 		if definition.Scope == "" || definition.Property == "" {
 			return nil, 0, 0, 0, errors.New("stored edge property index has an empty definition")
 		}
 		if !graph.EdgeProperties.Create(definition) {
 			return nil, 0, 0, 0, errors.New("duplicate stored edge property index")
 		}
-		if err := budget.add(1, uint64(len(definition.Scope)+len(definition.Property))+192); err != nil {
+		if err := budget.add(1, uint64(len(definition.Scope)+len(definition.Property)+len(definition.SecondaryProperty))+192); err != nil {
 			return nil, 0, 0, 0, err
 		}
 		for edgeID := range graph.EdgeTypes.All(definition.Scope) {
@@ -3807,7 +3816,7 @@ func decodePersistedStateContext(ctx context.Context, snapshot persistedState, m
 			if err := budget.add(max(uint64(1), valueBytes), snapshotAdd(valueBytes, 192)); err != nil {
 				return nil, 0, 0, 0, err
 			}
-			if err := graph.EdgeProperties.Add(definition, value, edgeID); err != nil {
+			if err := graph.EdgeProperties.AddProperties(definition, edge.Properties, edgeID); err != nil {
 				return nil, 0, 0, 0, err
 			}
 		}

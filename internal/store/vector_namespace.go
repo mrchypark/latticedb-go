@@ -2,11 +2,15 @@ package store
 
 import "slices"
 
-// VectorMetric identifies the distance function used by a derived vector
-// namespace. The initial namespace implementation supports L2 only.
+// VectorMetric identifies the distance function used by vector search and
+// derived vector namespaces.
 type VectorMetric uint8
 
-const VectorMetricL2 VectorMetric = 0
+const (
+	VectorMetricL2         VectorMetric = 0
+	VectorMetricCosine     VectorMetric = 1
+	VectorMetricDotProduct VectorMetric = 2
+)
 
 // VectorNamespace identifies one derived vector index opened by the caller.
 // It is intentionally not persisted; callers recreate open namespaces.

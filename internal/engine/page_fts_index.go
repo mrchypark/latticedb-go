@@ -594,6 +594,9 @@ func indexDeclaredEdgeRecord(ctx context.Context, page *store.PageGraph, def FTS
 func uniqueIDs(ids []uint64) []uint64 { slices.Sort(ids); return slices.Compact(ids) }
 
 func (db *DB) pageIndexedFTSSearch(ctx context.Context, graph *store.GraphState, query string, opts FTSSearchOptions, budget *directSearchBudget) ([]FTSSearchResult, bool, error) {
+	if opts.Analyzer == FTSAnalyzerCJKBigram || opts.Analyzer == FTSAnalyzerTrigram {
+		return nil, false, nil
+	}
 	page := graph.PageBase
 	if page == nil || !page.SearchIndexesCurrent {
 		return nil, false, nil
@@ -712,18 +715,60 @@ func chargeFTSStringSort(budget *directSearchBudget, length int) error {
 	return budget.add(work)
 }
 
+func ftsOptionsFilter(opts FTSSearchOptions) (func(uint64) bool, bool) {
+	if len(opts.AllowedNodeIDs) == 0 && opts.Filter == nil {
+		return nil, false
+	}
+	var allowedSet map[uint64]struct{}
+	if len(opts.AllowedNodeIDs) > 0 {
+		allowedSet = make(map[uint64]struct{}, len(opts.AllowedNodeIDs))
+		for _, id := range opts.AllowedNodeIDs {
+			allowedSet[id] = struct{}{}
+		}
+	}
+	return func(id uint64) bool {
+		if allowedSet != nil {
+			if _, ok := allowedSet[id]; !ok {
+				return false
+			}
+		}
+		if opts.Filter != nil && !opts.Filter(id) {
+			return false
+		}
+		return true
+	}, true
+}
+
 func collectPageFTSResults(ctx context.Context, page *store.PageGraph, index string, terms, postingTerms []string, opts FTSSearchOptions, stats store.PageFTSStats, budget *directSearchBudget) ([]FTSSearchResult, error) {
 	// Map document IDs to the same per-query-term frequencies used by the legacy scorer.
 	type docScore struct {
 		length      uint64
 		frequencies []uint64
 	}
+	matchesFilter, hasFilter := ftsOptionsFilter(opts)
 	var bytes uint64
 	mapBase := uint64(64)
 	if err := budget.reserveBytes(mapBase); err != nil {
 		return nil, err
 	}
 	bytes = mapBase
+	var corpusDF []uint64
+	var seenFuzzyDF []map[uint64]struct{}
+	if hasFilter && (opts.Scoring == FTSScoringBM25 || opts.MaxQueryTerms > 0 || opts.MaxTermDFRatio > 0) {
+		dfBytes := saturatingMul(uint64(len(terms)), 8)
+		if err := budget.reserveBytes(dfBytes); err != nil {
+			budget.releaseBytes(bytes)
+			return nil, err
+		}
+		defer budget.releaseBytes(dfBytes)
+		corpusDF = make([]uint64, len(terms))
+		if opts.MaxDistance > 0 {
+			seenFuzzyDF = make([]map[uint64]struct{}, len(terms))
+			for i := range seenFuzzyDF {
+				seenFuzzyDF[i] = make(map[uint64]struct{})
+			}
+		}
+	}
 	docs := make(map[uint64]*docScore)
 	for _, token := range postingTerms {
 		if err := budget.add(1); err != nil {
@@ -759,6 +804,24 @@ func collectPageFTSResults(ctx context.Context, page *store.PageGraph, index str
 		if err := page.VisitFTSPostings(ctx, index, token, func(posting store.PageFTSPosting) error {
 			if err := budget.add(1); err != nil {
 				return err
+			}
+			if corpusDF != nil && posting.Frequency != 0 {
+				for _, queryTerm := range queryTerms {
+					if seenFuzzyDF != nil {
+						if _, dup := seenFuzzyDF[queryTerm][posting.DocumentID]; dup {
+							continue
+						}
+						if err := budget.reserveBytes(16); err != nil {
+							return err
+						}
+						bytes = saturatingAdd(bytes, 16)
+						seenFuzzyDF[queryTerm][posting.DocumentID] = struct{}{}
+					}
+					corpusDF[queryTerm]++
+				}
+			}
+			if hasFilter && !matchesFilter(posting.DocumentID) {
+				return nil
 			}
 			doc := docs[posting.DocumentID]
 			if doc == nil {
@@ -799,22 +862,40 @@ func collectPageFTSResults(ctx context.Context, page *store.PageGraph, index str
 	}
 	defer budget.releaseBytes(resultBytes)
 	results := make([]FTSSearchResult, 0, min(limit, len(docs)))
-	dfBytes := saturatingMul(uint64(len(terms)), 8)
-	if err := budget.reserveBytes(dfBytes); err != nil {
-		return nil, err
-	}
-	defer budget.releaseBytes(dfBytes)
-	df := make([]uint64, len(terms))
-	for _, doc := range docs {
-		if err := budget.add(1); err != nil {
+	df := corpusDF
+	if df == nil {
+		dfBytes := saturatingMul(uint64(len(terms)), 8)
+		if err := budget.reserveBytes(dfBytes); err != nil {
 			return nil, err
 		}
-		for i, count := range doc.frequencies {
+		defer budget.releaseBytes(dfBytes)
+		df = make([]uint64, len(terms))
+		for _, doc := range docs {
 			if err := budget.add(1); err != nil {
 				return nil, err
 			}
-			if count != 0 {
-				df[i]++
+			for i, count := range doc.frequencies {
+				if err := budget.add(1); err != nil {
+					return nil, err
+				}
+				if count != 0 {
+					df[i]++
+				}
+			}
+		}
+	}
+	if opts.MaxQueryTerms > 0 || opts.MaxTermDFRatio > 0 {
+		keptTerms, _ := pruneQueryTermsByDF(terms, df, stats.Documents, opts)
+		keptSet := make(map[string]struct{}, len(keptTerms))
+		for _, kt := range keptTerms {
+			keptSet[kt] = struct{}{}
+		}
+		for i, t := range terms {
+			if _, ok := keptSet[t]; !ok {
+				df[i] = 0
+				for _, doc := range docs {
+					doc.frequencies[i] = 0
+				}
 			}
 		}
 	}

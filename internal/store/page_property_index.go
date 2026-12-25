@@ -134,6 +134,18 @@ func (graph *PageGraph) CreatePropertyIndex(ctx context.Context, node bool, defi
 		if !propertyIndexMatches(definition, scopes, properties) {
 			return nil
 		}
+		if definition.SecondaryProperty != "" {
+			val1, _ := properties.Lookup(definition.Property)
+			val2, _ := properties.Lookup(definition.SecondaryProperty)
+			valueBytes := addSaturated(EstimatePropertyIndexValueBytes(val1), EstimatePropertyIndexValueBytes(val2))
+			if err := chargePagePropertyIndexBuild(ctx, max(uint64(1), valueBytes), valueBytes+192); err != nil {
+				return err
+			}
+			if rk, ok := encodeCompositeSortableKey(val1, val2); ok {
+				return backend.putRangeKey(definition, []byte(rk), id)
+			}
+			return nil
+		}
 		value, _ := properties.Lookup(definition.Property)
 		valueBytes := EstimatePropertyIndexValueBytes(value)
 		if err := chargePagePropertyIndexBuild(ctx, max(uint64(1), valueBytes), valueBytes+192); err != nil {
@@ -168,7 +180,7 @@ func (graph *PageGraph) DropPropertyIndex(ctx context.Context, node bool, defini
 		return err
 	}
 	prefix := pagePropertyDefinitionHash(definition)
-	return graph.Tx.Scan(ctx, postingBucket, prefix, pagePrefixEnd(prefix), func(key, value []byte) error {
+	if err := graph.Tx.Scan(ctx, postingBucket, prefix, pagePrefixEnd(prefix), func(key, value []byte) error {
 		storedDefinition, _, err := decodePagePropertyPosting(value)
 		if err != nil {
 			return err
@@ -177,6 +189,12 @@ func (graph *PageGraph) DropPropertyIndex(ctx context.Context, node bool, defini
 			return nil
 		}
 		return graph.Tx.Delete(postingBucket, key)
+	}); err != nil {
+		return err
+	}
+	rangeBucket := pagePropertyRangeBucket(node)
+	return graph.Tx.ScanKeys(ctx, rangeBucket, prefix, pagePrefixEnd(prefix), func(key []byte) error {
+		return graph.Tx.Delete(rangeBucket, key)
 	})
 }
 
@@ -228,15 +246,35 @@ func (graph *PageGraph) updatePagePropertyIndexes(node bool, old, next any) erro
 			}
 		}
 		if hasOld && propertyIndexMatches(definition, oldScopes, oldProperties) {
-			value, _ := oldProperties.Lookup(definition.Property)
-			if err := backend.remove(definition, value, oldID); err != nil {
-				return err
+			if definition.SecondaryProperty != "" {
+				val1, _ := oldProperties.Lookup(definition.Property)
+				val2, _ := oldProperties.Lookup(definition.SecondaryProperty)
+				if rk, ok := encodeCompositeSortableKey(val1, val2); ok {
+					if err := backend.removeRangeKey(definition, []byte(rk), oldID); err != nil {
+						return err
+					}
+				}
+			} else {
+				value, _ := oldProperties.Lookup(definition.Property)
+				if err := backend.remove(definition, value, oldID); err != nil {
+					return err
+				}
 			}
 		}
 		if hasNext && propertyIndexMatches(definition, newScopes, newProperties) {
-			value, _ := newProperties.Lookup(definition.Property)
-			if err := backend.put(definition, value, nextID); err != nil {
-				return err
+			if definition.SecondaryProperty != "" {
+				val1, _ := newProperties.Lookup(definition.Property)
+				val2, _ := newProperties.Lookup(definition.SecondaryProperty)
+				if rk, ok := encodeCompositeSortableKey(val1, val2); ok {
+					if err := backend.putRangeKey(definition, []byte(rk), nextID); err != nil {
+						return err
+					}
+				}
+			} else {
+				value, _ := newProperties.Lookup(definition.Property)
+				if err := backend.put(definition, value, nextID); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -459,13 +497,24 @@ func (backend pagePropertyBackend) put(definition PropertyIndexDefinition, value
 			return errors.New("page property posting hash collision")
 		}
 	}
-	return backend.graph.Tx.Put(bucket, postingKey, encodePagePropertyPosting(definition, key))
+	if err := backend.graph.Tx.Put(bucket, postingKey, encodePagePropertyPosting(definition, key)); err != nil {
+		return err
+	}
+	if encoded, ok := EncodeSortablePropertyValue(value); ok {
+		return backend.putRangeKey(definition, encoded, id)
+	}
+	return nil
 }
 
 func (backend pagePropertyBackend) remove(definition PropertyIndexDefinition, value any, id uint64) error {
 	key, err := makePropertyValueKey(value)
 	if err != nil {
 		return err
+	}
+	if encoded, ok := EncodeSortablePropertyValue(value); ok {
+		if err := backend.removeRangeKey(definition, encoded, id); err != nil {
+			return err
+		}
 	}
 	_, bucket := pagePropertyBuckets(backend.node)
 	prefix := pagePropertyPostingPrefix(definition, key)
@@ -488,8 +537,15 @@ func propertyIndexMatches(definition PropertyIndexDefinition, scopes []string, p
 	if !slices.Contains(scopes, definition.Scope) {
 		return false
 	}
-	_, found := properties.Lookup(definition.Property)
-	return found
+	if _, found := properties.Lookup(definition.Property); !found {
+		return false
+	}
+	if definition.SecondaryProperty != "" {
+		if _, found := properties.Lookup(definition.SecondaryProperty); !found {
+			return false
+		}
+	}
+	return true
 }
 
 func pagePropertyBuckets(node bool) (string, string) {
@@ -500,6 +556,9 @@ func pagePropertyBuckets(node bool) (string, string) {
 }
 
 func pagePropertyDefinitionHash(definition PropertyIndexDefinition) []byte {
+	if definition.SecondaryProperty != "" {
+		return pagePropertyDigest([]byte("definition"), []byte(definition.Scope), []byte(definition.Property), []byte(definition.SecondaryProperty))
+	}
 	return pagePropertyDigest([]byte("definition"), []byte(definition.Scope), []byte(definition.Property))
 }
 
@@ -525,6 +584,9 @@ func encodePagePropertyDefinition(definition PropertyIndexDefinition) []byte {
 	var output bytes.Buffer
 	writePageString(&output, definition.Scope)
 	writePageString(&output, definition.Property)
+	if definition.SecondaryProperty != "" {
+		writePageString(&output, definition.SecondaryProperty)
+	}
 	return output.Bytes()
 }
 
@@ -535,10 +597,17 @@ func decodePagePropertyDefinition(input []byte) (PropertyIndexDefinition, error)
 		return PropertyIndexDefinition{}, err
 	}
 	property, err := readPageString(reader)
-	if err != nil || reader.Len() != 0 {
+	if err != nil {
 		return PropertyIndexDefinition{}, errors.New("invalid page property index definition")
 	}
-	return PropertyIndexDefinition{Scope: scope, Property: property}, nil
+	var secondary string
+	if reader.Len() > 0 {
+		secondary, err = readPageString(reader)
+		if err != nil || reader.Len() != 0 {
+			return PropertyIndexDefinition{}, errors.New("invalid page property index definition")
+		}
+	}
+	return PropertyIndexDefinition{Scope: scope, Property: property, SecondaryProperty: secondary}, nil
 }
 
 func encodePagePropertyKey(key propertyValueKey) []byte {

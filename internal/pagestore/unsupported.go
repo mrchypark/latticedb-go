@@ -63,6 +63,14 @@ func (*Tx) ScanKeysWithCharge(context.Context, string, []byte, []byte, uint64, f
 	return ErrUnsupportedPlatform
 }
 
+func (*Tx) ScanKeysReverse(context.Context, string, []byte, []byte, func([]byte) error) error {
+	return ErrUnsupportedPlatform
+}
+
+func (*Tx) ScanKeysReverseWithCharge(context.Context, string, []byte, []byte, uint64, func(uint64) error, func([]byte) error) error {
+	return ErrUnsupportedPlatform
+}
+
 func (*Tx) ReadPairBounded(string, []byte, []byte, uint64, func([]byte, []byte) error) error {
 	return ErrUnsupportedPlatform
 }

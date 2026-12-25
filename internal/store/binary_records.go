@@ -1,5 +1,7 @@
 package store
 
+import "strings"
+
 // Encoder methods for persisted record types. Field order matches the
 // struct declaration order in store.go exactly.
 
@@ -23,7 +25,14 @@ func (e *binaryEncoder) fts(f persistedFTS) {
 }
 
 func (e *binaryEncoder) indexes(defs []persistedPropertyIndexDefinition) {
-	encodeBinarySlice(e, defs, func(def persistedPropertyIndexDefinition) { e.str(def.Scope); e.str(def.Property) })
+	encodeBinarySlice(e, defs, func(def persistedPropertyIndexDefinition) {
+		e.str(def.Scope)
+		if def.SecondaryProperty != "" {
+			e.str(def.Property + "\x00" + def.SecondaryProperty)
+		} else {
+			e.str(def.Property)
+		}
+	})
 }
 func (e *binaryEncoder) metadata(entries []persistedAppMetadata) {
 	encodeBinarySlice(e, entries, func(entry persistedAppMetadata) { e.bytes(entry.Key); e.bytes(entry.Value) })
@@ -64,7 +73,10 @@ func (d *binaryDecoder) fts() persistedFTS {
 
 func (d *binaryDecoder) indexes() []persistedPropertyIndexDefinition {
 	return decodeBinarySlice[persistedPropertyIndexDefinition](d, 32, func() persistedPropertyIndexDefinition {
-		return persistedPropertyIndexDefinition{Scope: d.str(), Property: d.str()}
+		scope := d.str()
+		rawProp := d.str()
+		prop, secondary, _ := strings.Cut(rawProp, "\x00")
+		return persistedPropertyIndexDefinition{Scope: scope, Property: prop, SecondaryProperty: secondary}
 	})
 }
 
