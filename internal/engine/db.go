@@ -2189,11 +2189,29 @@ func (db *DB) CreateNodePropertyIndex(label, property string) error {
 }
 
 func (db *DB) CreateNodePropertyIndexContext(ctx context.Context, label, property string) error {
-	return db.createPropertyIndexContext(ctx, true, label, property)
+	return db.createPropertyIndexContext(ctx, true, label, property, "")
+}
+
+func (db *DB) CreateNodeCompositePropertyIndex(label, partitionProperty, rangeProperty string) error {
+	return db.CreateNodeCompositePropertyIndexContext(context.Background(), label, partitionProperty, rangeProperty)
+}
+
+func (db *DB) CreateNodeCompositePropertyIndexContext(ctx context.Context, label, partitionProperty, rangeProperty string) error {
+	if rangeProperty == "" {
+		return fmt.Errorf("%w: composite property index range property must be non-empty", ErrInvalidArgument)
+	}
+	return db.createPropertyIndexContext(ctx, true, label, partitionProperty, rangeProperty)
 }
 
 func (db *DB) DropNodePropertyIndex(label, property string) error {
-	return db.updatePropertyIndex(true, false, label, property)
+	return db.updatePropertyIndex(true, false, label, property, "")
+}
+
+func (db *DB) DropNodeCompositePropertyIndex(label, partitionProperty, rangeProperty string) error {
+	if rangeProperty == "" {
+		return fmt.Errorf("%w: composite property index range property must be non-empty", ErrInvalidArgument)
+	}
+	return db.updatePropertyIndex(true, false, label, partitionProperty, rangeProperty)
 }
 
 func (db *DB) CreateEdgePropertyIndex(edgeType, property string) error {
@@ -2201,16 +2219,34 @@ func (db *DB) CreateEdgePropertyIndex(edgeType, property string) error {
 }
 
 func (db *DB) CreateEdgePropertyIndexContext(ctx context.Context, edgeType, property string) error {
-	return db.createPropertyIndexContext(ctx, false, edgeType, property)
+	return db.createPropertyIndexContext(ctx, false, edgeType, property, "")
+}
+
+func (db *DB) CreateEdgeCompositePropertyIndex(edgeType, partitionProperty, rangeProperty string) error {
+	return db.CreateEdgeCompositePropertyIndexContext(context.Background(), edgeType, partitionProperty, rangeProperty)
+}
+
+func (db *DB) CreateEdgeCompositePropertyIndexContext(ctx context.Context, edgeType, partitionProperty, rangeProperty string) error {
+	if rangeProperty == "" {
+		return fmt.Errorf("%w: composite property index range property must be non-empty", ErrInvalidArgument)
+	}
+	return db.createPropertyIndexContext(ctx, false, edgeType, partitionProperty, rangeProperty)
 }
 
 func (db *DB) DropEdgePropertyIndex(edgeType, property string) error {
-	return db.updatePropertyIndex(false, false, edgeType, property)
+	return db.updatePropertyIndex(false, false, edgeType, property, "")
+}
+
+func (db *DB) DropEdgeCompositePropertyIndex(edgeType, partitionProperty, rangeProperty string) error {
+	if rangeProperty == "" {
+		return fmt.Errorf("%w: composite property index range property must be non-empty", ErrInvalidArgument)
+	}
+	return db.updatePropertyIndex(false, false, edgeType, partitionProperty, rangeProperty)
 }
 
 var errPropertyIndexGenerationChanged = errors.New("property index build generation changed")
 
-func (db *DB) createPropertyIndexContext(ctx context.Context, node bool, scope, property string) error {
+func (db *DB) createPropertyIndexContext(ctx context.Context, node bool, scope, property, secondaryProperty string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -2227,7 +2263,12 @@ func (db *DB) createPropertyIndexContext(ctx context.Context, node bool, scope, 
 	if err := store.ValidatePropertyKey(property); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidArgument, err)
 	}
-	definition := store.PropertyIndexDefinition{Scope: scope, Property: property}
+	if secondaryProperty != "" {
+		if err := store.ValidatePropertyKey(secondaryProperty); err != nil {
+			return fmt.Errorf("%w: %v", ErrInvalidArgument, err)
+		}
+	}
+	definition := store.PropertyIndexDefinition{Scope: scope, Property: property, SecondaryProperty: secondaryProperty}
 	if db.pages != nil {
 		var buildGraph *store.GraphState
 		var buildWork, buildBytes uint64
@@ -2358,6 +2399,22 @@ func buildPropertyIndex(ctx context.Context, source *store.GraphState, node bool
 		if !ok {
 			continue
 		}
+		if definition.SecondaryProperty != "" {
+			val2, ok2 := props.Lookup(definition.SecondaryProperty)
+			if !ok2 {
+				continue
+			}
+			valueBytes := saturatingAdd(store.EstimatePropertyIndexValueBytes(value), store.EstimatePropertyIndexValueBytes(val2))
+			work = saturatingAdd(work, max(uint64(1), valueBytes))
+			logicalBytes = saturatingAdd(logicalBytes, saturatingAdd(valueBytes, 192))
+			if exceedsDerivedBudget(source, db, work, logicalBytes) {
+				return indexes, 0, 0, fmt.Errorf("%w: property index build exceeds derived-index budget", ErrResourceLimit)
+			}
+			if err := indexes.AddProperties(definition, props, id); err != nil {
+				return indexes, 0, 0, err
+			}
+			continue
+		}
 		valueBytes := store.EstimatePropertyIndexValueBytes(value)
 		work = saturatingAdd(work, max(uint64(1), valueBytes))
 		logicalBytes = saturatingAdd(logicalBytes, saturatingAdd(valueBytes, 192))
@@ -2371,7 +2428,7 @@ func buildPropertyIndex(ctx context.Context, source *store.GraphState, node bool
 	return indexes, work, logicalBytes, nil
 }
 
-func (db *DB) updatePropertyIndex(node, create bool, scope, property string) error {
+func (db *DB) updatePropertyIndex(node, create bool, scope, property, secondaryProperty string) error {
 	if scope == "" || property == "" {
 		return fmt.Errorf("%w: property index scope and property must be non-empty", ErrInvalidArgument)
 	}
@@ -2387,7 +2444,12 @@ func (db *DB) updatePropertyIndex(node, create bool, scope, property string) err
 	if err := store.ValidatePropertyKey(property); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidArgument, err)
 	}
-	definition := store.PropertyIndexDefinition{Scope: scope, Property: property}
+	if secondaryProperty != "" {
+		if err := store.ValidatePropertyKey(secondaryProperty); err != nil {
+			return fmt.Errorf("%w: %v", ErrInvalidArgument, err)
+		}
+	}
+	definition := store.PropertyIndexDefinition{Scope: scope, Property: property, SecondaryProperty: secondaryProperty}
 	return db.Update(func(tx *Tx) error {
 		indexes := &tx.graph.EdgeProperties
 		if node {
@@ -3274,7 +3336,7 @@ func addNodePropertyIndexes(indexes *store.PropertyIndexes, node *store.NodeReco
 		return nil
 	}
 	for definition := range indexes.DefinitionsFor(node.Labels, node.Properties) {
-		if err := indexes.Add(definition, node.Properties.Get(definition.Property), node.ID); err != nil {
+		if err := indexes.AddProperties(definition, node.Properties, node.ID); err != nil {
 			return err
 		}
 	}
@@ -3286,7 +3348,7 @@ func removeNodePropertyIndexes(indexes *store.PropertyIndexes, node *store.NodeR
 		return nil
 	}
 	for definition := range indexes.DefinitionsFor(node.Labels, node.Properties) {
-		if err := indexes.Remove(definition, node.Properties.Get(definition.Property), node.ID); err != nil {
+		if err := indexes.RemoveProperties(definition, node.Properties, node.ID); err != nil {
 			return err
 		}
 	}
@@ -3298,7 +3360,7 @@ func addEdgePropertyIndexes(indexes *store.PropertyIndexes, edge *store.EdgeReco
 		return nil
 	}
 	for definition := range indexes.DefinitionsFor([]string{edge.Type}, edge.Properties) {
-		if err := indexes.Add(definition, edge.Properties.Get(definition.Property), edge.ID); err != nil {
+		if err := indexes.AddProperties(definition, edge.Properties, edge.ID); err != nil {
 			return err
 		}
 	}
@@ -3310,7 +3372,7 @@ func removeEdgePropertyIndexes(indexes *store.PropertyIndexes, edge *store.EdgeR
 		return nil
 	}
 	for definition := range indexes.DefinitionsFor([]string{edge.Type}, edge.Properties) {
-		if err := indexes.Remove(definition, edge.Properties.Get(definition.Property), edge.ID); err != nil {
+		if err := indexes.RemoveProperties(definition, edge.Properties, edge.ID); err != nil {
 			return err
 		}
 	}

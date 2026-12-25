@@ -494,6 +494,164 @@ func (graph *GraphState) VisitOutgoingType(ctx context.Context, nodeID uint64, k
 	return graph.VisitOutgoingTypeHash(ctx, nodeID, kind, PagePostingTypeHash(kind), visit)
 }
 
+// VisitOutgoingCovering streams outgoing (edgeID, targetID) pairs when the
+// backing adjacency postings inline opposite node IDs. When hasOpposite is
+// false (legacy 8-byte postings), callers fall back to reading the edge record.
+func (graph *GraphState) VisitOutgoingCovering(ctx context.Context, nodeID uint64, visit func(edgeID, targetID uint64, hasTarget bool) error) error {
+	if graph.PageBase == nil {
+		list := graph.Outgoing.Get(nodeID)
+		for chunk := range list.Chunks() {
+			for _, id := range chunk {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if list.IsRemoved(id) {
+					continue
+				}
+				edge := graph.Edges.Get(id)
+				if edge == nil {
+					continue
+				}
+				if err := visit(id, edge.TargetID, true); err != nil {
+					if err == io.EOF {
+						return nil
+					}
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	if graph.Edges.Len() == 0 && graph.DeletedEdges.Len() == 0 {
+		return graph.PageBase.VisitOutgoingCovering(ctx, nodeID, visit)
+	}
+	return graph.VisitOutgoing(ctx, nodeID, func(edgeID uint64) error {
+		if edge := graph.Edges.Get(edgeID); edge != nil {
+			return visit(edgeID, edge.TargetID, true)
+		}
+		return visit(edgeID, 0, false)
+	})
+}
+
+// VisitIncomingCovering is the incoming counterpart of VisitOutgoingCovering.
+func (graph *GraphState) VisitIncomingCovering(ctx context.Context, nodeID uint64, visit func(edgeID, sourceID uint64, hasSource bool) error) error {
+	if graph.PageBase == nil {
+		list := graph.Incoming.Get(nodeID)
+		for chunk := range list.Chunks() {
+			for _, id := range chunk {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if list.IsRemoved(id) {
+					continue
+				}
+				edge := graph.Edges.Get(id)
+				if edge == nil {
+					continue
+				}
+				if err := visit(id, edge.SourceID, true); err != nil {
+					if err == io.EOF {
+						return nil
+					}
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	if graph.Edges.Len() == 0 && graph.DeletedEdges.Len() == 0 {
+		return graph.PageBase.VisitIncomingCovering(ctx, nodeID, visit)
+	}
+	return graph.VisitIncoming(ctx, nodeID, func(edgeID uint64) error {
+		if edge := graph.Edges.Get(edgeID); edge != nil {
+			return visit(edgeID, edge.SourceID, true)
+		}
+		return visit(edgeID, 0, false)
+	})
+}
+
+// VisitOutgoingTypeHashCovering streams outgoing (edgeID, targetID) pairs
+// filtered by edge type CRC hash.
+func (graph *GraphState) VisitOutgoingTypeHashCovering(ctx context.Context, nodeID uint64, kind string, kindHash uint32, visit func(edgeID, targetID uint64, hasTarget bool) error) error {
+	if graph.PageBase == nil {
+		list := graph.Outgoing.Get(nodeID)
+		for chunk := range list.Chunks() {
+			for _, id := range chunk {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if err := chargeTypedAdjacency(ctx); err != nil {
+					return err
+				}
+				if list.IsRemoved(id) {
+					continue
+				}
+				edge := graph.Edges.Get(id)
+				if edge == nil || edge.Type != kind {
+					continue
+				}
+				if err := visit(id, edge.TargetID, true); err != nil {
+					if err == io.EOF {
+						return nil
+					}
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	if graph.Edges.Len() == 0 && graph.DeletedEdges.Len() == 0 {
+		return graph.PageBase.VisitOutgoingTypeHashCovering(ctx, nodeID, kind, kindHash, visit)
+	}
+	return graph.VisitOutgoingTypeHash(ctx, nodeID, kind, kindHash, func(edgeID uint64) error {
+		if edge := graph.Edges.Get(edgeID); edge != nil {
+			return visit(edgeID, edge.TargetID, true)
+		}
+		return visit(edgeID, 0, false)
+	})
+}
+
+// VisitIncomingTypeHashCovering streams incoming (edgeID, sourceID) pairs
+// filtered by edge type CRC hash.
+func (graph *GraphState) VisitIncomingTypeHashCovering(ctx context.Context, nodeID uint64, kind string, kindHash uint32, visit func(edgeID, sourceID uint64, hasSource bool) error) error {
+	if graph.PageBase == nil {
+		list := graph.Incoming.Get(nodeID)
+		for chunk := range list.Chunks() {
+			for _, id := range chunk {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if err := chargeTypedAdjacency(ctx); err != nil {
+					return err
+				}
+				if list.IsRemoved(id) {
+					continue
+				}
+				edge := graph.Edges.Get(id)
+				if edge == nil || edge.Type != kind {
+					continue
+				}
+				if err := visit(id, edge.SourceID, true); err != nil {
+					if err == io.EOF {
+						return nil
+					}
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	if graph.Edges.Len() == 0 && graph.DeletedEdges.Len() == 0 {
+		return graph.PageBase.VisitIncomingTypeHashCovering(ctx, nodeID, kind, kindHash, visit)
+	}
+	return graph.VisitIncomingTypeHash(ctx, nodeID, kind, kindHash, func(edgeID uint64) error {
+		if edge := graph.Edges.Get(edgeID); edge != nil {
+			return visit(edgeID, edge.SourceID, true)
+		}
+		return visit(edgeID, 0, false)
+	})
+}
+
 func (graph *GraphState) VisitOutgoingTypeHash(ctx context.Context, nodeID uint64, kind string, kindHash uint32, visit func(uint64) error) error {
 	if graph.PageBase == nil {
 		list := graph.Outgoing.Get(nodeID)

@@ -490,6 +490,10 @@ func explainSearchAccess(tx *Tx, node nodePattern, clause *whereClause, budget *
 }
 
 func explainNodeIndexAccess(plan *queryPlan, tx *Tx, node nodePattern, params map[string]any) (string, bool) {
+	// Prefer composite (partition, range) index when both equality and range apply.
+	if access, ok := explainNodeRangeOrInIndexAccess(plan, tx, node, params); ok && strings.HasPrefix(access, "node_property_composite:") {
+		return access, true
+	}
 	for _, label := range node.Labels {
 		for _, clause := range plan.whereClauses {
 			if clause.Var != node.Var || clause.Kind != whereEquals {
@@ -508,7 +512,7 @@ func explainNodeIndexAccess(plan *queryPlan, tx *Tx, node nodePattern, params ma
 			}
 		}
 	}
-	return "", false
+	return explainNodeRangeOrInIndexAccess(plan, tx, node, params)
 }
 
 func explainEdgeIndexAccess(plan *queryPlan, tx *Tx, edge edgePattern, params map[string]any) (string, bool) {

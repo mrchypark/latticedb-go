@@ -2723,6 +2723,9 @@ func (plan *queryPlan) indexedNodeIDs(tx *Tx, pattern nodePattern, params map[st
 	if pattern.Var == "" || len(pattern.Labels) == 0 {
 		return nil, false, nil
 	}
+	if ids, found, err := plan.indexedNodeCompositeRangeIDs(tx, pattern, params, limit, budget); found || err != nil {
+		return ids, found, err
+	}
 	type candidate struct {
 		definition     store.PropertyIndexDefinition
 		value          any
@@ -2785,7 +2788,7 @@ func (plan *queryPlan) indexedNodeIDs(tx *Tx, pattern nodePattern, params map[st
 		}
 	}
 	if best == nil {
-		return nil, false, nil
+		return plan.indexedNodeInOrRangeIDs(tx, pattern, params, limit, budget)
 	}
 	upserts, overlayBytes, err := tx.queryIndexUpserts(true, budget)
 	if err != nil {
@@ -3604,6 +3607,73 @@ func (pattern edgePattern) applyAdjacentPaged(tx *Tx, row queryRow, nodeID uint6
 	defer outputRoot.close(budget)
 	scope := budget.sourceScope()
 	defer scope.close()
+	canCover := tx.readOnly && tx.graph.PageBase != nil && pattern.EdgeVar == "" && len(pattern.Properties) == 0 && len(pattern.PropertyExprs) == 0
+	if canCover {
+		visitCovering := func(edgeID, oppositeID uint64, hasOpposite bool) error {
+			scope.reset()
+			if !hasOpposite {
+				var err error
+				rows, err = pattern.applyAdjacentEdgeWithin(tx, row, edgeID, reverse, rows, budget)
+				outputRoot.setRows(rows)
+				return err
+			}
+			if err := budget.check(1, len(rows)); err != nil {
+				return err
+			}
+			if pattern.EdgeType != "" {
+				ok, err := tx.graph.PageBase.HasEdgeType(edgeID, pattern.EdgeType)
+				if err != nil {
+					return err
+				}
+				if !ok {
+					return nil
+				}
+			}
+			sourceID, targetID := nodeID, oppositeID
+			if !outgoing {
+				sourceID, targetID = oppositeID, nodeID
+			}
+			if reverse && sourceID == targetID {
+				return nil
+			}
+			sourceVar, targetVar := pattern.Left.Var, pattern.Right.Var
+			if reverse {
+				sourceVar, targetVar = targetVar, sourceVar
+			}
+			left, err := readTraversalEndpoint(tx, row, sourceVar, sourceID, budget)
+			if err != nil {
+				return err
+			}
+			right, err := readTraversalEndpoint(tx, row, targetVar, targetID, budget)
+			if err != nil {
+				return err
+			}
+			if reverse {
+				left, right = right, left
+			}
+			if left == nil || right == nil {
+				return nil
+			}
+			edge := &store.EdgeRecord{ID: edgeID, SourceID: sourceID, TargetID: targetID, Type: pattern.EdgeType}
+			rows, err = pattern.appendEdgeRow(row, edge, left, right, rows, budget)
+			outputRoot.setRows(rows)
+			return err
+		}
+		if outgoing {
+			if pattern.EdgeType != "" {
+				err := tx.graph.VisitOutgoingTypeHashCovering(queryTypedScanContext(budget), nodeID, pattern.EdgeType, pattern.typedPostingHash(), visitCovering)
+				return rows, err
+			}
+			err := tx.graph.VisitOutgoingCovering(budget.ctx, nodeID, visitCovering)
+			return rows, err
+		}
+		if pattern.EdgeType != "" {
+			err := tx.graph.VisitIncomingTypeHashCovering(queryTypedScanContext(budget), nodeID, pattern.EdgeType, pattern.typedPostingHash(), visitCovering)
+			return rows, err
+		}
+		err := tx.graph.VisitIncomingCovering(budget.ctx, nodeID, visitCovering)
+		return rows, err
+	}
 	visit := func(edgeID uint64) error {
 		scope.reset()
 		var err error
