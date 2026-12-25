@@ -1764,7 +1764,7 @@ func (db *DB) FTSSearchContext(ctx context.Context, query string, opts FTSSearch
 	if err := validateFTSSearchScoring(opts); err != nil {
 		return nil, err
 	}
-	if db.pages != nil || db.memory || opts.Scoring == FTSScoringBM25 || opts.Analyzer == FTSAnalyzerEnglishPorter {
+	if db.pages != nil || db.memory || opts.Scoring == FTSScoringBM25 || opts.Analyzer != FTSAnalyzerStandard || len(opts.AllowedNodeIDs) > 0 || opts.Filter != nil || opts.MaxQueryTerms > 0 || opts.MaxTermDFRatio > 0 {
 		return db.ftsSearchBM25Context(ctx, query, opts)
 	}
 	limit := uint64(opts.Limit)
@@ -4604,7 +4604,10 @@ func propertyIndexKeys(values map[store.PropertyIndexDefinition]struct{}) []stor
 		if a.Scope != b.Scope {
 			return strings.Compare(a.Scope, b.Scope)
 		}
-		return strings.Compare(a.Property, b.Property)
+		if a.Property != b.Property {
+			return strings.Compare(a.Property, b.Property)
+		}
+		return strings.Compare(a.SecondaryProperty, b.SecondaryProperty)
 	})
 	return keys
 }

@@ -23,6 +23,11 @@ type RowView struct {
 	values  []any
 }
 
+// NewRowView constructs a RowView over caller-owned column names and values.
+func NewRowView(columns []string, values []any) RowView {
+	return RowView{columns: columns, values: values}
+}
+
 func (r RowView) Columns() []string { return r.columns }
 func (r RowView) Len() int          { return len(r.values) }
 func (r RowView) Value(i int) any {

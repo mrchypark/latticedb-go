@@ -134,6 +134,13 @@ func (tx *Tx) executeCatalogProcedure(ctx context.Context, proc string, budget *
 
 	case "db.indexes":
 		var rows []map[string]any
+		addRow := func(row map[string]any) error {
+			if err := budget.check(1, len(rows)+1); err != nil {
+				return err
+			}
+			rows = append(rows, row)
+			return nil
+		}
 		for def := range tx.graph.NodeProperties.Definitions() {
 			props := []any{def.Property}
 			kind := "node_property"
@@ -141,11 +148,14 @@ func (tx *Tx) executeCatalogProcedure(ctx context.Context, proc string, budget *
 				props = append(props, def.SecondaryProperty)
 				kind = "node_property_composite"
 			}
-			rows = append(rows, map[string]any{
+			if err := addRow(map[string]any{
 				"kind":       kind,
+				"name":       "",
 				"scope":      def.Scope,
 				"properties": props,
-			})
+			}); err != nil {
+				return QueryResult{}, err
+			}
 		}
 		for def := range tx.graph.EdgeProperties.Definitions() {
 			props := []any{def.Property}
@@ -154,30 +164,49 @@ func (tx *Tx) executeCatalogProcedure(ctx context.Context, proc string, budget *
 				props = append(props, def.SecondaryProperty)
 				kind = "edge_property_composite"
 			}
-			rows = append(rows, map[string]any{
+			if err := addRow(map[string]any{
 				"kind":       kind,
+				"name":       "",
 				"scope":      def.Scope,
 				"properties": props,
-			})
+			}); err != nil {
+				return QueryResult{}, err
+			}
 		}
-		if defs, err := ftsIndexDefinitions(tx.graph); err == nil {
-			for _, def := range defs {
-				rows = append(rows, map[string]any{
-					"kind":       "fts",
-					"name":       def.Name,
-					"scope":      def.Scope,
-					"properties": []any{def.Property},
-				})
+		defs, err := ftsIndexDefinitions(tx.graph)
+		if err != nil {
+			return QueryResult{}, err
+		}
+		for _, def := range defs {
+			if err := addRow(map[string]any{
+				"kind":       "fts",
+				"name":       def.Name,
+				"scope":      def.Scope,
+				"properties": []any{def.Property},
+			}); err != nil {
+				return QueryResult{}, err
 			}
 		}
 		for ns := range tx.graph.VectorNamespaces {
-			rows = append(rows, map[string]any{
+			if err := addRow(map[string]any{
 				"kind":       "vector_namespace",
+				"name":       "",
 				"scope":      ns.Scope,
 				"properties": []any{ns.Property},
-			})
+			}); err != nil {
+				return QueryResult{}, err
+			}
 		}
-		return QueryResult{Columns: []string{"kind", "scope", "properties"}, Rows: rows}, nil
+		slices.SortFunc(rows, func(a, b map[string]any) int {
+			if c := strings.Compare(a["kind"].(string), b["kind"].(string)); c != 0 {
+				return c
+			}
+			if c := strings.Compare(a["name"].(string), b["name"].(string)); c != 0 {
+				return c
+			}
+			return strings.Compare(a["scope"].(string), b["scope"].(string))
+		})
+		return QueryResult{Columns: []string{"kind", "name", "scope", "properties"}, Rows: rows}, nil
 	default:
 		return QueryResult{}, fmt.Errorf("%w: unknown procedure %q", ErrUnsupportedOption, proc)
 	}

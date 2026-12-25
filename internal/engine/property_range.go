@@ -392,7 +392,7 @@ func (plan *queryPlan) indexedNodeCompositeRangeIDs(tx *Tx, pattern nodePattern,
 				}
 				slices.Sort(ids)
 				ids = slices.Compact(ids)
-				if limit != ^uint(0) && len(plan.whereClauses) <= 2 && uint(len(ids)) > limit {
+				if limit != ^uint(0) && len(plan.whereClauses) <= 2 && len(plan.orderClauses) == 0 && len(pattern.Labels) == 1 && len(pattern.Properties) == 0 && len(pattern.PropertyExprs) == 0 && uint(len(ids)) > limit {
 					ids = ids[:limit]
 				}
 				return ids, true, nil
@@ -418,6 +418,16 @@ func (plan *queryPlan) indexedNodeInOrRangeIDs(tx *Tx, pattern nodePattern, para
 		if !ok {
 			continue
 		}
+		hasNested := false
+		for _, item := range items {
+			if item != nil && hasNestedNumericValue(item) {
+				hasNested = true
+				break
+			}
+		}
+		if hasNested {
+			continue
+		}
 		for _, label := range pattern.Labels {
 			def := store.PropertyIndexDefinition{Scope: label, Property: clause.Property}
 			if !tx.graph.NodeProperties.Has(def) {
@@ -432,7 +442,7 @@ func (plan *queryPlan) indexedNodeInOrRangeIDs(tx *Tx, pattern nodePattern, para
 			var charged uint64
 			defer func() { budget.releaseTemporary(charged) }()
 			for _, item := range items {
-				if item == nil || hasNestedNumericValue(item) {
+				if item == nil {
 					continue
 				}
 				probe := func(v any) error {
@@ -455,7 +465,7 @@ func (plan *queryPlan) indexedNodeInOrRangeIDs(tx *Tx, pattern nodePattern, para
 					}
 				}
 				for id := range upserts {
-					node, err := tx.graph.ReadNode(id)
+					node, err := budget.readNode(tx.graph, id)
 					if err != nil {
 						return nil, false, err
 					}
@@ -470,7 +480,7 @@ func (plan *queryPlan) indexedNodeInOrRangeIDs(tx *Tx, pattern nodePattern, para
 			}
 			slices.Sort(ids)
 			ids = slices.Compact(ids)
-			if limit != ^uint(0) && len(plan.whereClauses) == 1 && uint(len(ids)) > limit {
+			if limit != ^uint(0) && len(plan.whereClauses) == 1 && len(plan.orderClauses) == 0 && len(pattern.Labels) == 1 && len(pattern.Properties) == 0 && len(pattern.PropertyExprs) == 0 && uint(len(ids)) > limit {
 				ids = ids[:limit]
 			}
 			return ids, true, nil
@@ -500,7 +510,7 @@ func (plan *queryPlan) indexedNodeInOrRangeIDs(tx *Tx, pattern nodePattern, para
 				continue
 			}
 			opts.Descending = plan.rangeOrderDescending(pattern.Var, clause.Property)
-			if limit != ^uint(0) && len(plan.whereClauses) == 1 {
+			if limit != ^uint(0) && len(plan.whereClauses) == 1 && len(plan.orderClauses) == 0 && len(pattern.Labels) == 1 && len(pattern.Properties) == 0 && len(pattern.PropertyExprs) == 0 {
 				opts.Limit = limit
 			}
 			upserts, overlayBytes, err := tx.queryIndexUpserts(true, budget)

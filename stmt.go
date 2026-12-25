@@ -48,19 +48,39 @@ func (s *Stmt) QueryContext(ctx context.Context, params map[string]any, opts Que
 	return convertQueryResult(res), nil
 }
 
-// QueryIterContext streams query results via Go's standard iter.Seq2 cursor.
+// QueryIterContext streams query results via Go's standard iter.Seq2 cursor,
+// converting internal engine records into public latticedb types and wrapping errors.
 func (s *Stmt) QueryIterContext(ctx context.Context, params map[string]any, opts QueryOptions) iter.Seq2[RowView, error] {
 	if s == nil || s.inner == nil {
 		return func(yield func(RowView, error) bool) {
 			yield(RowView{}, wrapError(ErrDatabaseClosed))
 		}
 	}
-	return s.inner.QueryIterContext(ctx, params, engine.QueryOptions{
-		MaxRows:           opts.MaxRows,
-		MaxWork:           opts.MaxWork,
-		MaxBytes:          opts.MaxBytes,
-		VectorNamespace:   opts.VectorNamespace,
-		ApproximateVector: opts.ApproximateVector,
-		VectorEfSearch:    opts.VectorEfSearch,
-	})
+	return func(yield func(RowView, error) bool) {
+		var cols []string
+		var buf []any
+		for rawRow, err := range s.inner.QueryIterContext(ctx, params, engine.QueryOptions{
+			MaxRows:           opts.MaxRows,
+			MaxWork:           opts.MaxWork,
+			MaxBytes:          opts.MaxBytes,
+			VectorNamespace:   opts.VectorNamespace,
+			ApproximateVector: opts.ApproximateVector,
+			VectorEfSearch:    opts.VectorEfSearch,
+		}) {
+			if err != nil {
+				yield(RowView{}, wrapError(err))
+				return
+			}
+			if cols == nil {
+				cols = rawRow.Columns()
+				buf = make([]any, len(cols))
+			}
+			for i := range cols {
+				buf[i] = convertQueryValue(rawRow.Value(i))
+			}
+			if !yield(engine.NewRowView(cols, buf), nil) {
+				return
+			}
+		}
+	}
 }

@@ -752,6 +752,16 @@ func collectPageFTSResults(ctx context.Context, page *store.PageGraph, index str
 		return nil, err
 	}
 	bytes = mapBase
+	var corpusDF []uint64
+	if opts.Scoring == FTSScoringBM25 || opts.MaxQueryTerms > 0 || opts.MaxTermDFRatio > 0 {
+		dfBytes := saturatingMul(uint64(len(terms)), 8)
+		if err := budget.reserveBytes(dfBytes); err != nil {
+			budget.releaseBytes(bytes)
+			return nil, err
+		}
+		defer budget.releaseBytes(dfBytes)
+		corpusDF = make([]uint64, len(terms))
+	}
 	docs := make(map[uint64]*docScore)
 	for _, token := range postingTerms {
 		if err := budget.add(1); err != nil {
@@ -787,6 +797,11 @@ func collectPageFTSResults(ctx context.Context, page *store.PageGraph, index str
 		if err := page.VisitFTSPostings(ctx, index, token, func(posting store.PageFTSPosting) error {
 			if err := budget.add(1); err != nil {
 				return err
+			}
+			if corpusDF != nil && posting.Frequency != 0 {
+				for _, queryTerm := range queryTerms {
+					corpusDF[queryTerm]++
+				}
 			}
 			if hasFilter && !matchesFilter(posting.DocumentID) {
 				return nil
@@ -830,22 +845,25 @@ func collectPageFTSResults(ctx context.Context, page *store.PageGraph, index str
 	}
 	defer budget.releaseBytes(resultBytes)
 	results := make([]FTSSearchResult, 0, min(limit, len(docs)))
-	dfBytes := saturatingMul(uint64(len(terms)), 8)
-	if err := budget.reserveBytes(dfBytes); err != nil {
-		return nil, err
-	}
-	defer budget.releaseBytes(dfBytes)
-	df := make([]uint64, len(terms))
-	for _, doc := range docs {
-		if err := budget.add(1); err != nil {
+	df := corpusDF
+	if df == nil {
+		dfBytes := saturatingMul(uint64(len(terms)), 8)
+		if err := budget.reserveBytes(dfBytes); err != nil {
 			return nil, err
 		}
-		for i, count := range doc.frequencies {
+		defer budget.releaseBytes(dfBytes)
+		df = make([]uint64, len(terms))
+		for _, doc := range docs {
 			if err := budget.add(1); err != nil {
 				return nil, err
 			}
-			if count != 0 {
-				df[i]++
+			for i, count := range doc.frequencies {
+				if err := budget.add(1); err != nil {
+					return nil, err
+				}
+				if count != 0 {
+					df[i]++
+				}
 			}
 		}
 	}

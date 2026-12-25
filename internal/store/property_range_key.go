@@ -186,6 +186,17 @@ func PropertyRangeKeyBounds(basePrefix []byte, opts PropertyRangeOptions) (start
 	return propertyRangeKeyBounds(basePrefix, opts)
 }
 
+func boundTruncated(value any) bool {
+	switch v := value.(type) {
+	case string:
+		return len(v) >= maxSortableRawBytes
+	case []byte:
+		return len(v) >= maxSortableRawBytes
+	default:
+		return false
+	}
+}
+
 func propertyRangeKeyBounds(basePrefix []byte, opts PropertyRangeOptions) (start, end []byte, ok bool) {
 	start = bytes.Clone(basePrefix)
 	end = pagePrefixEnd(basePrefix)
@@ -213,7 +224,10 @@ func propertyRangeKeyBounds(basePrefix []byte, opts PropertyRangeOptions) (start
 		}
 		boundTag = minEnc[0]
 		minKey := append(bytes.Clone(basePrefix), minEnc...)
-		if !opts.MinInclusive {
+		// For values truncated at maxSortableRawBytes, keep the 512B prefix
+		// inclusive at the index layer so longer values sharing the prefix are
+		// never skipped (callers/WHERE post-filter exact values).
+		if !opts.MinInclusive && !boundTruncated(opts.Min) {
 			minKey = pagePrefixEnd(minKey)
 			if minKey == nil {
 				return nil, nil, false
@@ -239,7 +253,7 @@ func propertyRangeKeyBounds(basePrefix []byte, opts PropertyRangeOptions) (start
 		}
 		boundTag = maxEnc[0]
 		maxKey := append(bytes.Clone(basePrefix), maxEnc...)
-		if opts.MaxInclusive {
+		if opts.MaxInclusive || boundTruncated(opts.Max) {
 			maxKey = pagePrefixEnd(maxKey)
 		}
 		if maxKey != nil && (end == nil || bytes.Compare(maxKey, end) < 0) {

@@ -463,6 +463,7 @@ func (indexes *PropertyIndexes) writableDefinition(definition PropertyIndexDefin
 		data.values = data.values.Fork()
 		data.clonedHashes = nil
 		data.clonedValues = nil
+		data.rangeCloned = false
 		indexes.definitions[definition] = data
 		indexes.cloned[definition] = struct{}{}
 	}

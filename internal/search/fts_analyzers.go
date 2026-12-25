@@ -74,6 +74,9 @@ func AnalyzeCJKBigram(ctx context.Context, text string, maxLogicalBytes uint64) 
 				return nil, err
 			}
 			cjkRun = append(cjkRun, unicode.ToLower(r))
+			if maxLogicalBytes > 0 && usedBytes+uint64(len(cjkRun)*4) > maxLogicalBytes {
+				return nil, ErrTokenizationLimit
+			}
 			continue
 		}
 		if unicode.IsLetter(r) || unicode.IsDigit(r) {
@@ -81,6 +84,9 @@ func AnalyzeCJKBigram(ctx context.Context, text string, maxLogicalBytes uint64) 
 				return nil, err
 			}
 			latinBuf.WriteRune(unicode.ToLower(r))
+			if maxLogicalBytes > 0 && usedBytes+uint64(latinBuf.Len()) > maxLogicalBytes {
+				return nil, ErrTokenizationLimit
+			}
 			continue
 		}
 		if err := flushLatin(); err != nil {
@@ -150,6 +156,9 @@ func AnalyzeTrigram(ctx context.Context, text string, maxLogicalBytes uint64) ([
 		runeCount++
 		if unicode.IsLetter(r) || unicode.IsDigit(r) {
 			run = append(run, unicode.ToLower(r))
+			if maxLogicalBytes > 0 && usedBytes+uint64(len(run)*4) > maxLogicalBytes {
+				return nil, ErrTokenizationLimit
+			}
 		} else {
 			if err := flush(); err != nil {
 				return nil, err
@@ -211,10 +220,11 @@ func HighlightSnippet(text, query string, opts HighlightOptions) string {
 	}
 
 	runes := []rune(text)
-	lowerRunes := []rune(strings.ToLower(text))
-	lowerStr := string(lowerRunes)
+	lowerRunes := make([]rune, len(runes))
+	for i, r := range runes {
+		lowerRunes[i] = unicode.ToLower(r)
+	}
 
-	// Map byte offset in lowerStr to rune index.
 	type span struct{ start, end int }
 	var hits []span
 	for _, tok := range queryTokens {
@@ -238,7 +248,6 @@ func HighlightSnippet(text, query string, opts HighlightOptions) string {
 			}
 		}
 	}
-	_ = lowerStr
 	if len(hits) == 0 {
 		if len(runes) <= fragChars {
 			return text

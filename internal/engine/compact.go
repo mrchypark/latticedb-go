@@ -77,6 +77,7 @@ func (db *DB) compactWithWriterHeld(ctx context.Context) error {
 	graph.VectorIndexM = old.VectorIndexM
 	graph.VectorNamespaces = old.VectorNamespaces
 	graph.FTSProperties = old.FTSProperties
+	graph.PageVectorNodeCache = &pageVectorGenCache{}
 	db.graph = graph
 	if compactErr != nil && !errors.Is(compactErr, context.Canceled) && !errors.Is(compactErr, context.DeadlineExceeded) {
 		db.recoveryRequired = true

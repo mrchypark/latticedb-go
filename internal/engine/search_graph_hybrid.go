@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"io"
 	"math"
 	"slices"
 
@@ -24,12 +25,12 @@ func vectorSearchGraphMetric(metric VectorMetric) SearchGraphMetric {
 	}
 }
 
-func combineAllowedNodeIDs(a, b []uint64) []uint64 {
+func combineAllowedNodeIDs(a, b []uint64) (ids []uint64, emptyIntersection bool) {
 	if len(a) == 0 {
-		return b
+		return b, false
 	}
 	if len(b) == 0 {
-		return a
+		return a, false
 	}
 	setB := make(map[uint64]struct{}, len(b))
 	for _, id := range b {
@@ -41,7 +42,10 @@ func combineAllowedNodeIDs(a, b []uint64) []uint64 {
 			out = append(out, id)
 		}
 	}
-	return out
+	if len(out) == 0 {
+		return nil, true
+	}
+	return out, false
 }
 
 func combineNodeFilters(a, b func(uint64) bool) func(uint64) bool {
@@ -169,12 +173,17 @@ func (tx *Tx) searchGraphHybrid(ctx context.Context, opts SearchGraphOptions) (S
 	// 1. FTS Arm (global or named index)
 	if opts.FTS != nil {
 		armCount++
+		allowedIDs, emptyAllow := combineAllowedNodeIDs(opts.AllowedNodeIDs, opts.FTS.AllowedNodeIDs)
+		filter := combineNodeFilters(opts.Filter, opts.FTS.Filter)
+		if emptyAllow {
+			filter = func(uint64) bool { return false }
+		}
 		ftsOpts := FTSSearchOptions{
 			Limit:          candidateK,
 			Scoring:        opts.FTS.Scoring,
 			Analyzer:       opts.FTS.Analyzer,
-			AllowedNodeIDs: combineAllowedNodeIDs(opts.AllowedNodeIDs, opts.FTS.AllowedNodeIDs),
-			Filter:         combineNodeFilters(opts.Filter, opts.FTS.Filter),
+			AllowedNodeIDs: allowedIDs,
+			Filter:         filter,
 		}
 		if err := validateFTSSearchScoring(ftsOpts); err != nil {
 			return SearchGraphResult{}, err
@@ -232,13 +241,18 @@ func (tx *Tx) searchGraphHybrid(ctx context.Context, opts SearchGraphOptions) (S
 		if err := budget.add(uint64(len(opts.Vector.Embedding))); err != nil {
 			return SearchGraphResult{}, err
 		}
+		allowedIDs, emptyAllow := combineAllowedNodeIDs(opts.AllowedNodeIDs, opts.Vector.AllowedNodeIDs)
+		filter := combineNodeFilters(opts.Filter, opts.Vector.Filter)
+		if emptyAllow {
+			filter = func(uint64) bool { return false }
+		}
 		matches, fallback, err := searchVectorGraph(graph, opts.Vector.Embedding, VectorSearchOptions{
 			K:              candidateK,
 			Exact:          !opts.Vector.Approximate,
 			EfSearch:       opts.Vector.EfSearch,
 			Metric:         opts.Vector.Metric,
-			AllowedNodeIDs: combineAllowedNodeIDs(opts.AllowedNodeIDs, opts.Vector.AllowedNodeIDs),
-			Filter:         combineNodeFilters(opts.Filter, opts.Vector.Filter),
+			AllowedNodeIDs: allowedIDs,
+			Filter:         filter,
 		}, budget, tx.db.disableVectorIndex)
 		if err != nil {
 			return SearchGraphResult{}, pageStorageOpenError(err)
@@ -334,7 +348,7 @@ func (tx *Tx) searchGraphHybrid(ctx context.Context, opts SearchGraphOptions) (S
 				var fanout uint32
 				visitNeighbor := func(edgeID, neighborID uint64, edgeType string) error {
 					if exp.MaxPerNodeFanout > 0 && fanout >= exp.MaxPerNodeFanout {
-						return nil
+						return io.EOF
 					}
 					if len(edgeTypes) > 0 && !slices.Contains(edgeTypes, edgeType) {
 						return nil
@@ -347,19 +361,29 @@ func (tx *Tx) searchGraphHybrid(ctx context.Context, opts SearchGraphOptions) (S
 					}
 					fanout++
 					if _, seen := visited[neighborID]; seen {
+						if exp.MaxPerNodeFanout > 0 && fanout >= exp.MaxPerNodeFanout {
+							return io.EOF
+						}
 						return nil
 					}
 					visited[neighborID] = struct{}{}
 					labelMatch := true
 					if exp.TargetLabel != "" {
 						target, lease, err := tx.graph.ReadNodeOwned(ctx, neighborID)
-						if lease != nil {
-							defer lease.Release()
-						}
-						if err != nil || target == nil {
+						if err != nil {
+							if lease != nil {
+								lease.Release()
+							}
 							return err
 						}
-						labelMatch = slices.Contains(target.Labels, exp.TargetLabel)
+						if target != nil {
+							labelMatch = slices.Contains(target.Labels, exp.TargetLabel)
+						} else {
+							labelMatch = false
+						}
+						if lease != nil {
+							lease.Release()
+						}
 					}
 					if labelMatch && allowedFilter(neighborID) {
 						hit := hits[neighborID]
@@ -381,6 +405,9 @@ func (tx *Tx) searchGraphHybrid(ctx context.Context, opts SearchGraphOptions) (S
 					}
 					if nextHop < maxHops {
 						queue = append(queue, frontierItem{nodeID: neighborID, hop: nextHop})
+					}
+					if exp.MaxPerNodeFanout > 0 && fanout >= exp.MaxPerNodeFanout {
+						return io.EOF
 					}
 					return nil
 				}
@@ -497,8 +524,11 @@ func (tx *Tx) searchGraphHybrid(ctx context.Context, opts SearchGraphOptions) (S
 			if dist, ok := distances[id]; ok {
 				rows[i].AnchorDistance = int32(dist)
 				rows[i].HasAnchorDistance = true
+				delta := float32(weight / float64(1+dist))
 				if result.Direction == SearchGraphHigherFirst {
-					rows[i].Value += float32(weight / float64(1+dist))
+					rows[i].Value += delta
+				} else {
+					rows[i].Value -= delta
 				}
 			}
 		}
@@ -643,16 +673,19 @@ func applySinglePassMMR(ctx context.Context, graph *store.GraphState, rows []Sea
 			id = rows[i].TargetID
 		}
 		node, lease, err := graph.ReadNodeOwned(ctx, id)
-		if lease != nil {
-			defer lease.Release()
-		}
 		if err != nil {
+			if lease != nil {
+				lease.Release()
+			}
 			return err
 		}
 		if node != nil {
 			if v, ok := selectedVector(graph, node); ok {
 				vecs[i] = slices.Clone(v)
 			}
+		}
+		if lease != nil {
+			lease.Release()
 		}
 	}
 	// Compute relevance term per candidate.

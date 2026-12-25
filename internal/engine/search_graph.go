@@ -201,12 +201,17 @@ func (tx *Tx) SearchGraphContext(ctx context.Context, opts SearchGraphOptions) (
 	}
 
 	if opts.FTS != nil {
+		allowedIDs, emptyAllow := combineAllowedNodeIDs(opts.AllowedNodeIDs, opts.FTS.AllowedNodeIDs)
+		filter := combineNodeFilters(opts.Filter, opts.FTS.Filter)
+		if emptyAllow {
+			filter = func(uint64) bool { return false }
+		}
 		ftsOpts := FTSSearchOptions{
 			Limit:          opts.CandidateK,
 			Scoring:        opts.FTS.Scoring,
 			Analyzer:       opts.FTS.Analyzer,
-			AllowedNodeIDs: combineAllowedNodeIDs(opts.AllowedNodeIDs, opts.FTS.AllowedNodeIDs),
-			Filter:         combineNodeFilters(opts.Filter, opts.FTS.Filter),
+			AllowedNodeIDs: allowedIDs,
+			Filter:         filter,
 		}
 		if err := validateFTSSearchScoring(ftsOpts); err != nil {
 			return SearchGraphResult{}, err
@@ -259,13 +264,18 @@ func (tx *Tx) SearchGraphContext(ctx context.Context, opts SearchGraphOptions) (
 		if err := budget.add(uint64(len(opts.Vector.Embedding))); err != nil {
 			return SearchGraphResult{}, err
 		}
+		allowedIDs, emptyAllow := combineAllowedNodeIDs(opts.AllowedNodeIDs, opts.Vector.AllowedNodeIDs)
+		filter := combineNodeFilters(opts.Filter, opts.Vector.Filter)
+		if emptyAllow {
+			filter = func(uint64) bool { return false }
+		}
 		matches, fallback, err := searchVectorGraph(graph, opts.Vector.Embedding, VectorSearchOptions{
 			K:              opts.CandidateK,
 			Exact:          !opts.Vector.Approximate,
 			EfSearch:       opts.Vector.EfSearch,
 			Metric:         opts.Vector.Metric,
-			AllowedNodeIDs: combineAllowedNodeIDs(opts.AllowedNodeIDs, opts.Vector.AllowedNodeIDs),
-			Filter:         combineNodeFilters(opts.Filter, opts.Vector.Filter),
+			AllowedNodeIDs: allowedIDs,
+			Filter:         filter,
 		}, budget, tx.db.disableVectorIndex)
 		if err != nil {
 			return SearchGraphResult{}, pageStorageOpenError(err)

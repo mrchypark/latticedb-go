@@ -82,10 +82,11 @@ func (db *DB) ImportJSONLContext(ctx context.Context, r io.Reader, opts ImportOp
 	idMap := make(map[uint64]NodeID, len(nodes))
 	var stats ImportStats
 
-	// Import nodes in bounded batches.
+	// Import nodes in bounded batches. Stage ID mappings and counts until commit succeeds.
 	for start := 0; start < len(nodes); start += batchSize {
 		end := min(start+batchSize, len(nodes))
 		batch := nodes[start:end]
+		stagedIDs := make(map[uint64]NodeID, len(batch))
 		if err := db.UpdateContext(ctx, func(tx *Tx) error {
 			for _, rec := range batch {
 				created, err := tx.CreateNode(CreateNodeOptions{
@@ -96,17 +97,20 @@ func (db *DB) ImportJSONLContext(ctx context.Context, r io.Reader, opts ImportOp
 					return err
 				}
 				if rec.ID != 0 {
-					idMap[rec.ID] = created.ID
+					stagedIDs[rec.ID] = created.ID
 				}
-				stats.NodesImported++
 			}
 			return nil
 		}); err != nil {
 			return stats, err
 		}
+		for oldID, newID := range stagedIDs {
+			idMap[oldID] = newID
+		}
+		stats.NodesImported += uint64(len(batch))
 	}
 
-	// Import edges in bounded batches.
+	// Import edges in bounded batches. Reject missing endpoints instead of linking arbitrary IDs.
 	for start := 0; start < len(edges); start += batchSize {
 		end := min(start+batchSize, len(edges))
 		batch := edges[start:end]
@@ -114,23 +118,23 @@ func (db *DB) ImportJSONLContext(ctx context.Context, r io.Reader, opts ImportOp
 			for _, rec := range batch {
 				src, okSrc := idMap[rec.SourceID]
 				if !okSrc {
-					src = NodeID(rec.SourceID)
+					return fmt.Errorf("%w: import edge references unknown source_id %d", ErrInvalidArgument, rec.SourceID)
 				}
 				dst, okDst := idMap[rec.TargetID]
 				if !okDst {
-					dst = NodeID(rec.TargetID)
+					return fmt.Errorf("%w: import edge references unknown target_id %d", ErrInvalidArgument, rec.TargetID)
 				}
 				if _, err := tx.CreateEdge(src, dst, rec.Type, CreateEdgeOptions{
 					Properties: rec.Properties,
 				}); err != nil {
 					return err
 				}
-				stats.EdgesImported++
 			}
 			return nil
 		}); err != nil {
 			return stats, err
 		}
+		stats.EdgesImported += uint64(len(batch))
 	}
 	return stats, nil
 }

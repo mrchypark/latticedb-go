@@ -66,29 +66,63 @@ func (db *DB) NewChangefeedWorker(opts ChangefeedWorkerOptions) (*ChangefeedWork
 // filters by Kinds/IgnoreProperties, and executes Handler + SetStreamOffset
 // atomically in a single write transaction.
 func (w *ChangefeedWorker) Step(ctx context.Context) (int, error) {
+	matched, _, err := w.stepDetailed(ctx)
+	return matched, err
+}
+
+func (w *ChangefeedWorker) stepDetailed(ctx context.Context) (matchedCount, rawCount int, err error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if err := ctx.Err(); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	offset, found, err := w.db.GetStreamOffset(w.opts.Stream, w.opts.Consumer)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	if !found {
 		offset = 0
 	}
 
-	records, err := w.db.ReadStream(w.opts.Stream, offset, w.opts.BatchLimit, 0)
-	if err != nil {
-		return 0, err
+	var records []StreamRecord
+	if w.opts.MaxBytes > 0 {
+		// Non-blocking peek first so ReadStreamContext never blocks on empty stream.
+		peek, err := w.db.ReadStream(w.opts.Stream, offset, 1, 0)
+		if err != nil {
+			return 0, 0, err
+		}
+		if len(peek) == 0 {
+			return 0, 0, nil
+		}
+		readRes, err := w.db.ReadStreamContext(ctx, w.opts.Stream, offset, StreamReadOptions{
+			Limit:    w.opts.BatchLimit,
+			MaxBytes: w.opts.MaxBytes,
+		})
+		if err != nil {
+			return 0, 0, err
+		}
+		records = readRes.Records
+	} else {
+		records, err = w.db.ReadStream(w.opts.Stream, offset, w.opts.BatchLimit, 0)
+		if err != nil {
+			return 0, 0, err
+		}
 	}
 	if len(records) == 0 {
-		return 0, nil
+		return 0, 0, nil
 	}
-	lastSeq := records[len(records)-1].Sequence
 
+	// Detect trimmed gap when stored offset fell behind earliest retained sequence.
+	if found && offset > 0 && records[0].Sequence > offset+1 {
+		if w.opts.OnTrimmed == ChangefeedOnTrimmedError {
+			return 0, 0, fmt.Errorf("%w: stream %q trimmed past consumer %q offset %d (earliest available: %d)",
+				ErrInvalidArgument, w.opts.Stream, w.opts.Consumer, offset, records[0].Sequence)
+		}
+		// ChangefeedOnTrimmedReset: proceed from earliest retained record.
+	}
+
+	lastSeq := records[len(records)-1].Sequence
 	matched := make([]StreamRecord, 0, len(records))
 	for _, rec := range records {
 		if len(w.opts.Kinds) > 0 && !slices.Contains(w.opts.Kinds, rec.Kind) {
@@ -108,9 +142,9 @@ func (w *ChangefeedWorker) Step(ctx context.Context) (int, error) {
 		}
 		return tx.SetStreamOffset(w.opts.Stream, w.opts.Consumer, lastSeq)
 	}); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	return len(matched), nil
+	return len(matched), len(records), nil
 }
 
 // Drain repeatedly calls Step until no more records are available or maxBatches
@@ -121,21 +155,13 @@ func (w *ChangefeedWorker) Drain(ctx context.Context, maxBatches int) (int, erro
 	}
 	total := 0
 	for batch := 0; maxBatches <= 0 || batch < maxBatches; batch++ {
-		n, err := w.Step(ctx)
+		matched, rawRead, err := w.stepDetailed(ctx)
 		if err != nil {
 			return total, err
 		}
-		total += n
-		if n == 0 {
-			// Check whether offset advanced even if all records were filtered out.
-			offset, _, err := w.db.GetStreamOffset(w.opts.Stream, w.opts.Consumer)
-			if err != nil {
-				return total, err
-			}
-			peek, err := w.db.ReadStream(w.opts.Stream, offset, 1, 0)
-			if err != nil || len(peek) == 0 {
-				return total, err
-			}
+		total += matched
+		if rawRead == 0 {
+			return total, nil
 		}
 	}
 	return total, nil
@@ -153,11 +179,11 @@ func (w *ChangefeedWorker) Run(ctx context.Context) error {
 			}
 			return err
 		}
-		n, err := w.Step(ctx)
+		_, rawRead, err := w.stepDetailed(ctx)
 		if err != nil {
 			return err
 		}
-		if n > 0 {
+		if rawRead > 0 {
 			continue
 		}
 		timer := time.NewTimer(w.opts.PollInterval)
@@ -192,7 +218,6 @@ func recordOnlyTouchesIgnoredProperties(payload any, ignored []string) bool {
 	default:
 		return false
 	}
-	// Check single "property" field or "properties" list/map.
 	if prop, ok := obj["property"].(string); ok && prop != "" {
 		return slices.Contains(ignored, prop)
 	}

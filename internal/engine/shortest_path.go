@@ -181,54 +181,99 @@ func (tx *Tx) ShortestPathContext(ctx context.Context, fromID, toID uint64, opts
 	}
 	slices.Sort(meetings)
 
-	var reconstructFwd func(id uint64) ([][]uint64, [][]uint64)
-	reconstructFwd = func(id uint64) ([][]uint64, [][]uint64) {
+	var reconstructFwd func(id uint64) ([][]uint64, [][]uint64, error)
+	reconstructFwd = func(id uint64) ([][]uint64, [][]uint64, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		if err := budget.add(1); err != nil {
+			return nil, nil, err
+		}
 		if id == fromID {
-			return [][]uint64{{fromID}}, [][]uint64{{}}
+			return [][]uint64{{fromID}}, [][]uint64{{}}, nil
 		}
 		var allN, allE [][]uint64
 		for _, p := range fwdParents[id] {
-			subN, subE := reconstructFwd(p.prevNode)
+			subN, subE, err := reconstructFwd(p.prevNode)
+			if err != nil {
+				return nil, nil, err
+			}
 			for i := range subN {
+				if err := budget.add(uint64(len(subN[i]) + 1)); err != nil {
+					return nil, nil, err
+				}
+				if err := budget.reserveBytes(uint64(len(subN[i])+len(subE[i])+2) * 8); err != nil {
+					return nil, nil, err
+				}
 				n := append(slices.Clone(subN[i]), id)
 				e := append(slices.Clone(subE[i]), p.edgeID)
 				allN = append(allN, n)
 				allE = append(allE, e)
 				if !opts.AllPaths {
-					return allN, allE
+					return allN, allE, nil
 				}
 			}
 		}
-		return allN, allE
+		return allN, allE, nil
 	}
 
-	var reconstructBwd func(id uint64) ([][]uint64, [][]uint64)
-	reconstructBwd = func(id uint64) ([][]uint64, [][]uint64) {
+	var reconstructBwd func(id uint64) ([][]uint64, [][]uint64, error)
+	reconstructBwd = func(id uint64) ([][]uint64, [][]uint64, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		if err := budget.add(1); err != nil {
+			return nil, nil, err
+		}
 		if id == toID {
-			return [][]uint64{{}}, [][]uint64{{}}
+			return [][]uint64{{}}, [][]uint64{{}}, nil
 		}
 		var allN, allE [][]uint64
 		for _, p := range bwdParents[id] {
-			subN, subE := reconstructBwd(p.prevNode)
+			subN, subE, err := reconstructBwd(p.prevNode)
+			if err != nil {
+				return nil, nil, err
+			}
 			for i := range subN {
+				if err := budget.add(uint64(len(subN[i]) + 1)); err != nil {
+					return nil, nil, err
+				}
+				if err := budget.reserveBytes(uint64(len(subN[i])+len(subE[i])+2) * 8); err != nil {
+					return nil, nil, err
+				}
 				n := append([]uint64{p.prevNode}, subN[i]...)
 				e := append([]uint64{p.edgeID}, subE[i]...)
 				allN = append(allN, n)
 				allE = append(allE, e)
 				if !opts.AllPaths {
-					return allN, allE
+					return allN, allE, nil
 				}
 			}
 		}
-		return allN, allE
+		return allN, allE, nil
 	}
 
 	var results []ShortestPath
 	for _, mid := range meetings {
-		fn, fe := reconstructFwd(mid)
-		bn, be := reconstructBwd(mid)
+		fn, fe, err := reconstructFwd(mid)
+		if err != nil {
+			return nil, err
+		}
+		bn, be, err := reconstructBwd(mid)
+		if err != nil {
+			return nil, err
+		}
 		for i := range fn {
 			for j := range bn {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+				if err := budget.add(uint64(len(fn[i]) + len(bn[j]))); err != nil {
+					return nil, err
+				}
+				if err := budget.reserveBytes(uint64(len(fn[i])+len(bn[j])+len(fe[i])+len(be[j])) * 8); err != nil {
+					return nil, err
+				}
 				nodes := append(slices.Clone(fn[i]), bn[j]...)
 				edges := append(slices.Clone(fe[i]), be[j]...)
 				results = append(results, ShortestPath{

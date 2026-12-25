@@ -2,6 +2,7 @@ package latticedb
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"unicode"
@@ -34,7 +35,7 @@ func (r *MacroRegistry) Register(name string, params []string, body string) erro
 	if name == "" || body == "" {
 		return fmt.Errorf("%w: macro name and body must be non-empty", ErrInvalidArgument)
 	}
-	if strings.Contains(strings.ToLower(body), strings.ToLower(name)+"(") {
+	if containsMacroCall(body, name) {
 		return fmt.Errorf("%w: recursive macro %q is not allowed", ErrInvalidArgument, name)
 	}
 	r.mu.Lock()
@@ -50,6 +51,34 @@ func (r *MacroRegistry) Register(name string, params []string, body string) erro
 	return nil
 }
 
+func containsMacroCall(body, name string) bool {
+	lowerBody := strings.ToLower(body)
+	target := strings.ToLower(name) + "("
+	inSingle := false
+	inDouble := false
+	for i := 0; i < len(body); i++ {
+		ch := body[i]
+		if ch == '\\' && (inSingle || inDouble) && i+1 < len(body) {
+			i++
+			continue
+		}
+		if ch == '\'' && !inDouble {
+			inSingle = !inSingle
+			continue
+		}
+		if ch == '"' && !inSingle {
+			inDouble = !inDouble
+			continue
+		}
+		if !inSingle && !inDouble && strings.HasPrefix(lowerBody[i:], target) {
+			if i == 0 || (!isIdentByte(body[i-1]) && body[i-1] != '.') {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Drop removes a registered macro by name.
 func (r *MacroRegistry) Drop(name string) {
 	r.mu.Lock()
@@ -58,23 +87,27 @@ func (r *MacroRegistry) Drop(name string) {
 }
 
 // Expand rewrites registered macro calls in query into their inline Cypher
-// expressions (up to 4 non-recursive expansion passes).
+// expressions (up to 4 deterministic non-recursive expansion passes).
 func (r *MacroRegistry) Expand(query string) (string, error) {
 	r.mu.RLock()
 	if len(r.macros) == 0 {
 		r.mu.RUnlock()
 		return query, nil
 	}
-	snapshot := make(map[string]QueryMacro, len(r.macros))
-	for k, v := range r.macros {
-		snapshot[k] = v
+	ordered := make([]QueryMacro, 0, len(r.macros))
+	for _, v := range r.macros {
+		ordered = append(ordered, v)
 	}
 	r.mu.RUnlock()
+
+	slices.SortFunc(ordered, func(a, b QueryMacro) int {
+		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+	})
 
 	current := query
 	for pass := 0; pass < 4; pass++ {
 		changed := false
-		for _, macro := range snapshot {
+		for _, macro := range ordered {
 			next, did, err := expandSingleMacro(current, macro)
 			if err != nil {
 				return "", err
@@ -102,6 +135,12 @@ func expandSingleMacro(query string, macro QueryMacro) (string, bool, error) {
 
 	for i < len(query) {
 		ch := query[i]
+		if ch == '\\' && (inSingleQuote || inDoubleQuote) && i+1 < len(query) {
+			out.WriteByte(ch)
+			out.WriteByte(query[i+1])
+			i += 2
+			continue
+		}
 		if ch == '\'' && !inDoubleQuote {
 			inSingleQuote = !inSingleQuote
 			out.WriteByte(ch)
@@ -115,8 +154,7 @@ func expandSingleMacro(query string, macro QueryMacro) (string, bool, error) {
 			continue
 		}
 		if !inSingleQuote && !inDoubleQuote && strings.HasPrefix(lowerQuery[i:], target) {
-			// Ensure boundary before macro name (not part of a longer identifier).
-			if i == 0 || !isIdentByte(query[i-1]) {
+			if i == 0 || (!isIdentByte(query[i-1]) && query[i-1] != '.') {
 				argsStart := i + len(target)
 				argsEnd, args, err := parseMacroCallArgs(query, argsStart)
 				if err != nil {
@@ -152,6 +190,10 @@ func parseMacroCallArgs(s string, start int) (int, []string, error) {
 	argStart := start
 	for i := start; i < len(s); i++ {
 		c := s[i]
+		if c == '\\' && (inSingle || inDouble) && i+1 < len(s) {
+			i++
+			continue
+		}
 		if c == '\'' && !inDouble {
 			inSingle = !inSingle
 		} else if c == '"' && !inSingle {
@@ -187,22 +229,50 @@ func substituteMacroParams(body string, params, args []string) string {
 	}
 	var out strings.Builder
 	i := 0
+	inSingle := false
+	inDouble := false
 	for i < len(body) {
-		r := rune(body[i])
-		if unicode.IsLetter(r) || r == '_' {
-			start := i
-			for i < len(body) && isIdentByte(body[i]) {
-				i++
-			}
-			ident := body[start:i]
-			if repl, ok := paramMap[ident]; ok {
-				out.WriteString(repl)
-			} else {
-				out.WriteString(ident)
-			}
+		ch := body[i]
+		if ch == '\\' && (inSingle || inDouble) && i+1 < len(body) {
+			out.WriteByte(ch)
+			out.WriteByte(body[i+1])
+			i += 2
 			continue
 		}
-		out.WriteByte(body[i])
+		if ch == '\'' && !inDouble {
+			inSingle = !inSingle
+			out.WriteByte(ch)
+			i++
+			continue
+		}
+		if ch == '"' && !inSingle {
+			inDouble = !inDouble
+			out.WriteByte(ch)
+			i++
+			continue
+		}
+		if !inSingle && !inDouble {
+			r := rune(ch)
+			if unicode.IsLetter(r) || r == '_' {
+				precededByDot := i > 0 && body[i-1] == '.'
+				start := i
+				for i < len(body) && isIdentByte(body[i]) {
+					i++
+				}
+				ident := body[start:i]
+				if !precededByDot {
+					if repl, ok := paramMap[ident]; ok {
+						out.WriteByte('(')
+						out.WriteString(repl)
+						out.WriteByte(')')
+						continue
+					}
+				}
+				out.WriteString(ident)
+				continue
+			}
+		}
+		out.WriteByte(ch)
 		i++
 	}
 	return out.String()

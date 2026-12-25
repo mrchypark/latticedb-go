@@ -183,8 +183,12 @@ func searchVectorGraph(graph *store.GraphState, vector []float32, opts VectorSea
 	if capacity > uint64(len(stack)) {
 		candidateStorage = make([]vectorCandidate, 0, int(capacity))
 	}
-	exact := vectorCandidateHeap{items: candidateStorage, max: true, exact: true}
+	exact := vectorCandidateHeap{items: candidateStorage, max: true, exact: metric == VectorMetricL2}
 	cutoff := math.Inf(1)
+	cmpCandidate := compareExactVectorCandidate
+	if metric != VectorMetricL2 {
+		cmpCandidate = compareVectorCandidate
+	}
 	if err := graph.VisitNodes(store.WithPageReadBudget(budget.ctx, budget), func(node *store.NodeRecord) error {
 		if hasFilter && !matchesFilter(node.ID) {
 			return budget.add(1)
@@ -215,7 +219,7 @@ func searchVectorGraph(graph *store.GraphState, vector []float32, opts VectorSea
 		}
 		candidate := vectorCandidate{id: node.ID, distance: distance}
 		if len(exact.items) == int(capacity) {
-			if compareExactVectorCandidate(candidate, exact.items[0]) >= 0 {
+			if cmpCandidate(candidate, exact.items[0]) >= 0 {
 				return nil
 			}
 			exact.pop()
@@ -240,7 +244,7 @@ func searchVectorGraph(graph *store.GraphState, vector []float32, opts VectorSea
 	if err := budget.check(); err != nil {
 		return nil, false, err
 	}
-	slices.SortFunc(exact.items, compareExactVectorCandidate)
+	slices.SortFunc(exact.items, cmpCandidate)
 	for _, candidate := range exact.items {
 		dist := candidate.distance
 		if metric == VectorMetricL2 {
@@ -268,7 +272,11 @@ func searchVectorAllowedExact(
 	}
 	defer budget.releaseBytes(capacity * 16)
 	seen := make(map[uint64]struct{}, len(allowedIDs))
-	exact := vectorCandidateHeap{items: make([]vectorCandidate, 0, int(min(capacity, uint64(len(allowedIDs))))), max: true, exact: true}
+	exact := vectorCandidateHeap{items: make([]vectorCandidate, 0, int(min(capacity, uint64(len(allowedIDs))))), max: true, exact: metric == VectorMetricL2}
+	cmpCandidate := compareExactVectorCandidate
+	if metric != VectorMetricL2 {
+		cmpCandidate = compareVectorCandidate
+	}
 	ctx := store.WithPageReadBudget(budget.ctx, budget)
 	for _, id := range allowedIDs {
 		if _, dup := seen[id]; dup {
@@ -328,14 +336,14 @@ func searchVectorAllowedExact(
 		}
 		candidate := vectorCandidate{id: node.ID, distance: dist}
 		if len(exact.items) == int(capacity) {
-			if compareExactVectorCandidate(candidate, exact.items[0]) >= 0 {
+			if cmpCandidate(candidate, exact.items[0]) >= 0 {
 				continue
 			}
 			exact.pop()
 		}
 		exact.items = pushVectorCandidateHeap(exact, candidate)
 	}
-	slices.SortFunc(exact.items, compareExactVectorCandidate)
+	slices.SortFunc(exact.items, cmpCandidate)
 	results := make([]VectorSearchResult, len(exact.items))
 	for i, candidate := range exact.items {
 		dist := candidate.distance

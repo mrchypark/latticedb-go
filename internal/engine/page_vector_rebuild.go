@@ -121,7 +121,8 @@ func (db *DB) rebuildPageVectorTargetContext(ctx context.Context, namespace *Vec
 					fresh, _, loadErr := (&store.PageGraph{Tx: read}).LoadGraph(context.Background())
 					if loadErr == nil {
 						fresh.VectorIndexM, fresh.VectorNamespaces, fresh.FTSProperties = old.VectorIndexM, old.VectorNamespaces, old.FTSProperties
-						db.graph = fresh
+						fresh.PageVectorNodeCache = &pageVectorGenCache{}
+	db.graph = fresh
 					} else {
 						_ = read.Rollback()
 						reopenErr = loadErr
@@ -161,6 +162,7 @@ func (db *DB) rebuildPageVectorTargetContext(ctx context.Context, namespace *Vec
 	fresh.VectorIndexM = old.VectorIndexM
 	fresh.VectorNamespaces = old.VectorNamespaces
 	fresh.FTSProperties = old.FTSProperties
+	fresh.PageVectorNodeCache = &pageVectorGenCache{}
 	db.graph = fresh
 	db.vectorRebuilds.Add(1)
 	return nil
